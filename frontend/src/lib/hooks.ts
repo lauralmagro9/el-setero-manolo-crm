@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { api, apiBlob, qs } from './api'
 import type {
   Alert, Company, CompanyDetail, Contact, CustomerStatus, Dashboard, Interaction, Invoice,
-  InvoiceConfig, InvoicePayload, InvoiceTotals, Order, OrderAgentRun, OrderDraft, Page, PreviewLinePayload, Product,
+  InvoiceConfig, InvoicePayload, InvoiceTotals, Order, OrderAgentRun, OrderDraft, Page, PreviewLinePayload, Product, VoiceMemo,
 } from './types'
 
 export function useDashboard() {
@@ -58,6 +58,11 @@ export function useInteractions(filters: InteractionFilters) {
     queryFn: () => api<Page<Interaction>>(`/interactions${qs({ ...filters })}`),
     placeholderData: keepPreviousData,
   })
+}
+
+/** The latest personal voice memos (outside the CRM), newest first. */
+export function useVoiceMemos() {
+  return useQuery({ queryKey: ['voice-memos'], queryFn: () => api<Page<VoiceMemo>>('/voice-memos?page_size=50') })
 }
 
 /** Small helper: a mutation that refreshes every cached listing afterwards. */

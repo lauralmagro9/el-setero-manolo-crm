@@ -25,7 +25,7 @@ export default function InteractionItem({ item, showCompany = true }: { item: In
         <Badge tone={statusTone[item.processing_status]}>{item.processing_status}</Badge>
       </div>
       {showCompany && item.company && (
-        <Link to={`/empresas/${item.company.id}`} className="font-medium text-primary underline-offset-2 hover:underline">
+        <Link to={`/crm/empresas/${item.company.id}`} className="font-medium text-primary underline-offset-2 hover:underline">
           {item.company.name}
           {item.contact && ` · ${fullName(item.contact.first_name, item.contact.last_name)}`}
         </Link>

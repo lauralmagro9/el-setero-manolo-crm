@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from crm.utils import calculate_totals, format_money, format_quantity, round_money
+from el_setero_manolo_app.utils import calculate_totals, format_money, format_quantity, round_money
 
 
 class TestCalculateTotals:

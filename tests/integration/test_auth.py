@@ -3,9 +3,9 @@
 import jwt
 import pytest
 
-from crm.api import auth
-from crm.api.auth import get_signing_key as real_get_signing_key
-from crm.config import settings
+from el_setero_manolo_app.crm.api import auth
+from el_setero_manolo_app.crm.api.auth import get_signing_key as real_get_signing_key
+from el_setero_manolo_app.config import settings
 
 from tests.utils.auth import generate_key, make_token
 

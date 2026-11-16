@@ -81,6 +81,16 @@ export interface Interaction {
   contact: ContactRef | null
 }
 
+/** A personal voice memo (outside the CRM); only its transcript is kept. */
+export interface VoiceMemo {
+  id: string
+  recorded_at: string
+  transcript: string
+  export_status: 'pendiente' | 'exportada'
+  exported_at: string | null
+  created_by: string | null
+}
+
 export interface LotAlert {
   lot_id: string
   product_name: string

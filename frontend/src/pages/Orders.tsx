@@ -55,7 +55,7 @@ export default function OrdersPage() {
           {data?.items.map((o) => (
             <Card key={o.id} className="flex flex-col gap-2">
               <div className="flex flex-wrap items-center gap-2 text-sm">
-                <Link to={`/empresas/${o.company.id}`} className="font-semibold text-primary underline-offset-2 hover:underline">
+                <Link to={`/crm/empresas/${o.company.id}`} className="font-semibold text-primary underline-offset-2 hover:underline">
                   {o.company.name}
                 </Link>
                 {o.contact && <span className="text-muted">· {fullName(o.contact.first_name, o.contact.last_name)}</span>}
@@ -72,7 +72,7 @@ export default function OrdersPage() {
               {o.notes && <p className="text-sm">{o.notes}</p>}
               <div className="flex items-center justify-between">
                 {o.source_interaction_id
-                  ? <Link to="/interacciones" className="text-sm text-primary underline">Ver nota de voz</Link>
+                  ? <Link to="/crm/interacciones" className="text-sm text-primary underline">Ver nota de voz</Link>
                   : <span />}
                 <Button variant="outline" className="min-h-9" onClick={() => setEditing(o)}><Pencil className="size-4" /> Editar</Button>
               </div>

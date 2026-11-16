@@ -2,8 +2,8 @@
 
 import pytest
 
-from crm.config import settings
-from crm.services.agents.llm import AgentLLM
+from el_setero_manolo_app.config import settings
+from el_setero_manolo_app.crm.services.agents.llm import AgentLLM
 
 from tests.utils.factories import make_company, make_contact, make_product
 

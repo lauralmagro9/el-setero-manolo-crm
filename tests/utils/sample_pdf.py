@@ -4,7 +4,7 @@ import sys
 
 from tests.unit.test_invoice_pdf import build_invoice
 
-from crm.services.invoice_pdf import render_invoice_pdf
+from el_setero_manolo_app.crm.services.invoice_pdf import render_invoice_pdf
 
 if __name__ == "__main__":
     with open(sys.argv[1], "wb") as f:

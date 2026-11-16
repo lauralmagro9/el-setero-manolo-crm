@@ -6,10 +6,10 @@ from decimal import Decimal
 
 from sqlalchemy import select, text
 
-from crm import models as m
-from crm.audit import reset_actor, set_actor
-from crm.services import deletion
-from crm.services.errors import NotFoundError
+from el_setero_manolo_app import models as m
+from el_setero_manolo_app.audit import reset_actor, set_actor
+from el_setero_manolo_app.crm.services import deletion
+from el_setero_manolo_app.crm.services.errors import NotFoundError
 
 from tests.utils.factories import make_company, make_contact, make_interaction, make_lot, make_product
 from tests.utils.seed import NOW, seed_order_with_lot

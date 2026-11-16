@@ -4,9 +4,9 @@ import smtplib
 
 import pytest
 
-from crm.config import settings
-from crm.services import mailer
-from crm.services.errors import EmailError
+from el_setero_manolo_app.config import settings
+from el_setero_manolo_app.crm.services import mailer
+from el_setero_manolo_app.crm.services.errors import EmailError
 
 
 class FakeSMTP:

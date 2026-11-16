@@ -1,6 +1,6 @@
 """Tests for the address lookup endpoint."""
 
-from crm.services import geocoding
+from el_setero_manolo_app.crm.services import geocoding
 
 
 class TestAddressEndpoint:

@@ -45,7 +45,7 @@ export default function InvoicesPage() {
 
   return (
     <>
-      <PageHeader title="Facturas" actions={<Link to="/facturas/nueva"><Button><Plus className="size-4" /> Nueva factura</Button></Link>} />
+      <PageHeader title="Facturas" actions={<Link to="/crm/facturas/nueva"><Button><Plus className="size-4" /> Nueva factura</Button></Link>} />
       <div className="mb-4 grid gap-2 sm:grid-cols-2">
         <div className="relative">
           <Search className="absolute top-3.5 left-3 size-4 text-muted" />

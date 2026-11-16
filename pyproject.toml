@@ -1,5 +1,5 @@
 [project]
-name = "el-setero-manolo-crm"
+name = "el-setero-manolo-app"
 version = "0.1.0"
 description = ""
 authors = [
@@ -22,7 +22,7 @@ dependencies = [
 ]
 
 [tool.poetry]
-packages = [{include = "crm"}]
+packages = [{include = "el_setero_manolo_app"}]
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]

@@ -20,8 +20,7 @@ Copy `.env.example` to `.env` (the defaults match Supabase local) and set `SERVI
 ```bash
 poetry install
 poetry run alembic upgrade head
-poetry run python -m crm.seed
-poetry run uvicorn --factory crm.api.app:create_app --reload
+poetry run uvicorn --factory el_setero_manolo_app.crm.api.app:create_app --reload
 poetry run pytest
 ```
 
@@ -52,7 +51,7 @@ Create users in Studio → Authentication → Users (sign-up is disabled).
 poetry run pytest -m e2e
 ```
 
-Independent of the rest of the tests (a plain `pytest` skips it). It runs `alembic upgrade head`, **empties every table of `public` except `alembic_version`** in `DATABASE_URL` (the Supabase credentials in the `auth` schema are not touched), loads the seed data (`tests/data/seed.py`), builds the frontend and deploys everything on **http://127.0.0.1:8010**. The app **stays running after the tests** (detached; output in `.e2e/server.log`) with the seeded data, so you can log in and use it; the next e2e run replaces it. To stop it by hand, kill the pid in `.e2e/server.pid`. It refuses to run if the database host is not in `[e2e] allowed_database_hosts` (`settings.toml`).
+Independent of the rest of the tests (a plain `pytest` skips it). It runs `alembic upgrade head`, **empties every table of `public` except `alembic_version`** in `DATABASE_URL` (the Supabase credentials in the `auth` schema are not touched), loads the seed data (`tests/utils/seed.py`), builds the frontend and deploys everything on **http://127.0.0.1:8010**. The app **stays running after the tests** (detached; output in `.e2e/server.log`) with the seeded data, so you can log in and use it; the next e2e run replaces it. To stop it by hand, kill the pid in `.e2e/server.pid`. It refuses to run if the database host is not in `[e2e] allowed_database_hosts` (`settings.toml`).
 
 ## Invoicing
 
@@ -68,10 +67,10 @@ Facturas → Nueva factura issues an invoice without an order. An invoice belong
 
 ## Agents and alerts
 
-Two agents (`crm/services/agents/`, settings in `[agents]`) leave an `AgentExecution` row per run and write as `system`.
+Two agents (`el_setero_manolo_app/crm/services/agents/`, settings in `[agents]`) leave an `AgentExecution` row per run and write as `system`.
 
-- **Order agent** (`order_agent.py`): after `POST /api/voice-notes` a background task reads the pending voice note with a Groq model (`[agents] model`, key `TRANSCRIPTION_GROQ_API_KEY`) that calls tools (`find_contact`, `find_product`, `create_order`, `link_interaction`, `flag_for_review`). The order is created with `created_by_agent=true` and `source_interaction_id`. When anything is ambiguous (two contacts with the same name, unknown product, doubtful quantity) it creates no order: it raises a `nota_en_revision` alert. A missing delivery date is not ambiguity: the order is created without it and a `pedido_sin_fecha_entrega` alert asks the user to fill it in. Without a key the note stays `pendiente`; retry with `POST /api/agents/process-pending` (button on the home screen) or `python -m crm.run_agents orders`. `Product.aliases` ("chantarelas" for "rebozuelos") are matched too.
-- **Stock agent** (`stock_agent.py`, plain queries, no model): open orders vs. available stock, lots expiring within `[dashboard] expiry_alert_days` (with the customers who bought that product or are interested) and low stock. A model only words the alert text (`[agents.stock] use_llm_for_text`). One alert per type + entity + day (`dedupe_key`). Run it with `POST /api/agents/run-stock` or from a daily cron: `python -m crm.run_agents stock`.
+- **Order agent** (`order_agent.py`): after `POST /api/voice-notes` a background task reads the pending voice note with a Groq model (`[agents] model`, key `AGENTS_API_KEY`). The model only *extracts* the note into a validated JSON structure (`NoteExtraction`: customer, products, quantities, date; it is asked again up to `[agents] extraction_retries` times if the answer does not fit). Plain code then looks the customer and products up (`find_contact`, `find_product`) and decides. The order is created with `created_by_agent=true` and `source_interaction_id`. When anything is ambiguous (two contacts with the same name, unknown product or company, doubtful quantity) it creates no order: it saves an order draft with what is known and raises a `pedido_incompleto` alert for the user to complete; a note whose purpose cannot be understood raises `nota_en_revision`. A note left `procesando` by a dead process is freed after `[agents] processing_timeout_minutes`. A missing delivery date is not ambiguity: the order is created without it and a `pedido_sin_fecha_entrega` alert asks the user to fill it in. Without a key the note stays `pendiente`; retry with `POST /api/agents/process-pending` (button on the home screen) or `python -m el_setero_manolo_app.crm.run_agents orders`. `Product.aliases` ("chantarelas" for "rebozuelos") are matched too.
+- **Stock agent** (`stock_agent.py`, plain queries, no model): open orders vs. available stock, lots expiring within `[dashboard] expiry_alert_days` (with the customers who bought that product or are interested) and low stock. A model only words the alert text (`[agents.stock] use_llm_for_text`). One alert per type + entity + day (`dedupe_key`). Run it with `POST /api/agents/run-stock` or from a daily cron: `python -m el_setero_manolo_app.crm.run_agents stock`.
 - Alerts: `GET /api/alerts`, `POST /api/alerts/{id}/read`; the bell in the menu counts the unread ones and the home screen lists them.
 
 ## Audit columns and soft delete
@@ -89,19 +88,40 @@ Every table inherits these columns from `Base` (`models.py`), so a new table get
 Only the backend may read or write data. The frontend uses Supabase just to log in.
 
 - `security.secure_public_schema` enables Row Level Security on every table of `public` and revokes the `anon`/`authenticated` grants (this also protects the SQL views). It runs in the migration `secure_public_schema`.
-- **Every migration that creates tables or views must end by calling `secure_public_schema(op.get_bind())`.** `tests/test_security.py` fails if a table is left open.
+- **Every migration that creates tables or views must end by calling `secure_public_schema(op.get_bind())`.** `tests/security/test_security.py` fails if a table is left open.
 - Local: the Supabase Data API is disabled in `supabase/config.toml` (`[api] enabled = false`).
 - Cloud: disable it too (Project Settings -> Data API) and keep `DATABASE_URL` (the pooler URL) and the Groq key only in the hosting provider's environment variables.
 - Running `pytest` empties the database in `DATABASE_URL`; point it at a throw-away database when that matters.
 
+## Voice memos (notes outside the CRM)
+
+The app opens on an entry screen (`/`) with three doors: CRM (`/crm/*`), Notes (`/notas`) and the article publisher (coming soon). A voice memo is **not** a CRM interaction: it is transcribed on upload and kept in its own table, `workspace.voice_memo` (schema `[workspace] schema`; everything outside the CRM goes in this schema, closed to the Supabase API roles by `secure_workspace_schema`).
+
+Daily processing, without giving Claude access to the database (scheduled task `notas-de-voz-diarias`, 08:30):
+
+1. `python -m el_setero_manolo_app.notas.export_memos pull` logs in to Supabase as `SUPABASE_USERNAME` / `SUPABASE_PASSWORD` (with `SUPABASE_ANON_KEY`), reads the pending memos through the API (`[memo_export] api_url`) and writes `memos-inbox/YYYY-MM-DD.json`.
+2. Claude reads that file, polishes each memo (title, tidy text, key ideas) and writes the notes into the `notes` collection of the dashboard artifact.
+3. `python -m el_setero_manolo_app.notas.export_memos ack <file>` marks the memos as exported and moves the file to `memos-inbox/done/`. If publishing fails, nothing is acknowledged and the memos are picked up again next day.
+
+### Test credentials vs. production
+
+The task never reads `.env` (local). It always uses **`el_setero_manolo_app/notas/.env.memos`**, which points at production, so the local database and the real one are never mixed:
+
+| Use | Credentials | Command |
+|---|---|---|
+| Testing the feature | A test user of Supabase local, in `.env` (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_USERNAME`, `SUPABASE_PASSWORD`, `MEMO_EXPORT_API_URL`; see `.env.example`) | `python -m el_setero_manolo_app.notas.export_memos pull` |
+| Scheduled task (real notes) | Production, in `el_setero_manolo_app/notas/.env.memos` (copy `el_setero_manolo_app/notas/.env.memos.example`; git-ignored) | `python -m el_setero_manolo_app.notas.export_memos --env-file el_setero_manolo_app/notas/.env.memos pull` |
+
+With `--env-file`, only that file (plus process environment variables) overrides `settings.toml`; `.env` is ignored. If `el_setero_manolo_app/notas/.env.memos` is missing, the task stops with an error instead of falling back to local.
+
 ## Layout
 
-- `crm/models.py`: tables (SQLAlchemy 2). Only real data is stored.
-- `crm/views.py`: SQL views with every calculated value; `view_models.py` maps them read-only.
-- `crm/schemas.py`: Pydantic input/output schemas.
-- `crm/services/`: business logic (companies, interactions, dashboard, transcription).
-- `crm/api/`: FastAPI app, JWT auth and routers.
-- `crm/config.py`: `settings.toml` defaults overridden by `.env` and environment variables (`[services] groq_api` -> `SERVICES_GROQ_API`).
+- `el_setero_manolo_app/models.py`: tables (SQLAlchemy 2). Only real data is stored.
+- `el_setero_manolo_app/crm/views.py`: SQL views with every calculated value; `view_models.py` maps them read-only.
+- `el_setero_manolo_app/schemas.py`: Pydantic input/output schemas.
+- `el_setero_manolo_app/crm/services/`: business logic (companies, interactions, dashboard, transcription).
+- `el_setero_manolo_app/crm/api/`: FastAPI app, JWT auth and routers.
+- `el_setero_manolo_app/config.py`: `settings.toml` defaults overridden by `.env` and environment variables (`[services] groq_api` -> `SERVICES_GROQ_API`).
 - `frontend/`: React + Vite + Tailwind app. Brand tokens (colours, dark mode) are in `src/index.css`; data access only through `src/lib/api.ts`.
 - `supabase/config.toml`: Supabase local configuration.
 - `migrations/`: Alembic (only manages `public`). If you change a view, add a migration that drops and recreates it.

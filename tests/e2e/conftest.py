@@ -4,8 +4,8 @@ import logging
 
 import pytest
 
-from crm.config import settings
-from crm.db import get_engine, get_session
+from el_setero_manolo_app.config import settings
+from el_setero_manolo_app.db import get_engine, get_session
 
 from tests.utils.seed import seed_demo
 from tests.utils import e2e

@@ -25,7 +25,7 @@ RUN poetry install --only main --no-root
 COPY settings.toml alembic.ini ./
 COPY assets ./assets
 COPY migrations ./migrations
-COPY crm ./crm
+COPY el_setero_manolo_app ./el_setero_manolo_app
 RUN poetry install --only main
 COPY --from=frontend /frontend/dist ./frontend/dist
 ENV API_STATIC_DIR=/app/frontend/dist
@@ -33,7 +33,7 @@ ENV API_STATIC_DIR=/app/frontend/dist
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=5s --retries=5 \
   CMD python -c "import urllib.request as u; u.urlopen('http://localhost:8000/health')"
-CMD ["sh", "-c", "alembic upgrade head && uvicorn --factory crm.api.app:create_app --host 0.0.0.0 --port 8000"]
+CMD ["sh", "-c", "alembic upgrade head && uvicorn --factory el_setero_manolo_app.crm.api.app:create_app --host 0.0.0.0 --port 8000"]
 
 # ---- tests: same image plus dev dependencies and the test suite ---------------------------
 FROM app AS tests

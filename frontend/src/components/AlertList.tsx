@@ -14,9 +14,9 @@ const TONE = { info: 'neutral', aviso: 'yellow', critico: 'red' } as const
 
 /** Where an alert leads: the note to review or the company suggested first. */
 function alertLink(alert: Alert): string | null {
-  if (alert.order_id) return '/pedidos'
-  if (alert.interaction_id) return '/interacciones'
-  if (alert.company_id) return `/empresas/${alert.company_id}`
+  if (alert.order_id) return '/crm/pedidos'
+  if (alert.interaction_id) return '/crm/interacciones'
+  if (alert.company_id) return `/crm/empresas/${alert.company_id}`
   return null
 }
 

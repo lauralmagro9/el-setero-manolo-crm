@@ -5,9 +5,9 @@ from datetime import date
 
 from sqlalchemy import func, select
 
-from crm import models as m
-from crm.services import invoices as invoices_service
-from crm.services.errors import EmailError
+from el_setero_manolo_app import models as m
+from el_setero_manolo_app.crm.services import invoices as invoices_service
+from el_setero_manolo_app.crm.services.errors import EmailError
 
 from tests.utils.factories import make_company, make_product
 
@@ -183,7 +183,7 @@ class TestCreateInvoice:
 
     def test_14_missing_issuer_data_is_503(self, client, session, monkeypatch):
         """Without the seller's data no invoice can be issued (whatever .env contains)."""
-        from crm.config import settings
+        from el_setero_manolo_app.config import settings
         monkeypatch.setitem(settings.issuer.as_dict(), "name", "")
         product = make_product(session)
         assert client.post("/api/invoices", json=payload(product)).status_code == 503
@@ -269,7 +269,7 @@ class TestInvoiceEmail:
 
     def test_4_missing_recipient_marks_failed(self, client, session, issuer, monkeypatch, sent_emails):
         """Enabled email without a configured destination fails clearly instead of sending."""
-        from crm.config import settings
+        from el_setero_manolo_app.config import settings
         monkeypatch.setitem(settings.email.as_dict(), "enabled", True)
         monkeypatch.setitem(settings.email.as_dict(), "invoice_recipient", "")
         body = self.issue(client, session)

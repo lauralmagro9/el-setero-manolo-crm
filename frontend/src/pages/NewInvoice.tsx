@@ -96,7 +96,7 @@ function Result({ invoice, onNew }: { invoice: Invoice; onNew: () => void }) {
           <Button variant="outline" loading={resend.isPending} onClick={() => resend.mutate(undefined, { onSuccess: setCurrent })}>Enviar por correo</Button>
         )}
         <Button variant="outline" onClick={onNew}>Nueva factura</Button>
-        <Link to="/facturas"><Button variant="ghost">Ver facturas</Button></Link>
+        <Link to="/crm/facturas"><Button variant="ghost">Ver facturas</Button></Link>
       </div>
     </Card>
   )
@@ -167,7 +167,7 @@ export default function NewInvoicePage() {
 
   return (
     <>
-      <PageHeader title="Nueva factura" actions={<Link to="/facturas"><Button variant="ghost">Volver a facturas</Button></Link>} />
+      <PageHeader title="Nueva factura" actions={<Link to="/crm/facturas"><Button variant="ghost">Volver a facturas</Button></Link>} />
       <form onSubmit={handleSubmit(review)} className="flex flex-col gap-6">
         <Card className="flex flex-col gap-3">
           <h2 className="font-semibold">Tipo y fechas</h2>

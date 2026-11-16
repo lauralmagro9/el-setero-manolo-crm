@@ -1,6 +1,6 @@
 """Tests for the address lookup."""
 
-from crm.services import geocoding
+from el_setero_manolo_app.crm.services import geocoding
 
 RESULT = [{"address": {
     "town": "Algeciras", "province": "Cádiz", "state": "Andalucía", "country": "España",

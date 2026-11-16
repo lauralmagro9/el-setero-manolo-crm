@@ -7,8 +7,8 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from crm import models as m
-from crm.services.agents import order_agent
+from el_setero_manolo_app import models as m
+from el_setero_manolo_app.crm.services.agents import order_agent
 
 from tests.utils.factories import make_voice_note
 

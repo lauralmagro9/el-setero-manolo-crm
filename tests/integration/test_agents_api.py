@@ -4,12 +4,12 @@ import uuid
 
 from sqlalchemy import select
 
-from crm import models as m
-from crm.services.agents import order_agent, runner
+from el_setero_manolo_app import models as m
+from el_setero_manolo_app.crm.services.agents import order_agent, runner
 
 from tests.integration.test_voice_notes_api import AUDIO, upload
 from tests.utils.factories import make_company, make_contact, make_lot, make_product, make_voice_note
-from tests.utils.llm import call, say
+from tests.utils.llm import extraction
 
 
 class TestProcessPendingEndpoint:
@@ -17,13 +17,10 @@ class TestProcessPendingEndpoint:
 
     def test_0_processes_pending_notes(self, client, session, monkeypatch, scripted_llm):
         """The manual retry runs the agent over the pending notes and reports what happened."""
-        company = make_company(session)
-        product = make_product(session)
+        make_company(session, "Restaurante X")
+        make_product(session, "Boletus edulis fresco")
         make_voice_note(session)
-        llm = scripted_llm(
-            call("create_order", company_id=str(company.id), items=[{"product_id": str(product.id), "quantity": 2}]),
-            say("hecho"),
-        )
+        llm = scripted_llm(extraction(company="Restaurante X", items=[("boletus", 2)], date="2026-11-20"))
         monkeypatch.setattr(order_agent, "get_llm", lambda: llm)
         response = client.post("/api/agents/process-pending")
         assert response.status_code == 200
@@ -32,7 +29,7 @@ class TestProcessPendingEndpoint:
 
     def test_1_without_groq_key_is_503(self, client, session, monkeypatch):
         """No Groq key: the endpoint explains it instead of failing silently."""
-        monkeypatch.setitem(runner.settings.transcription.as_dict(), "api_key", "")
+        monkeypatch.setitem(runner.settings.agents.as_dict(), "api_key", "")
         make_voice_note(session)
         assert client.post("/api/agents/process-pending").status_code == 503
 
@@ -59,14 +56,9 @@ class TestVoiceNoteTrigger:
 
     def test_0_upload_triggers_the_agent(self, client, session, fake_transcription, groq_key, monkeypatch, scripted_llm):
         """Once the answer is sent, the agent reads the note and creates the order."""
-        company = make_company(session)
-        contact = make_contact(session, company, "Alberto")
-        product = make_product(session)
-        llm = scripted_llm(
-            call("create_order", company_id=str(company.id), contact_id=str(contact.id),
-                 items=[{"product_id": str(product.id), "quantity": 3}]),
-            say("hecho"),
-        )
+        make_contact(session, make_company(session, "Restaurante X"), "Alberto")
+        make_product(session, "Boletus edulis fresco")
+        llm = scripted_llm(extraction(contact="Alberto", items=[("boletus", 3)], date="2026-11-20"))
         monkeypatch.setattr(order_agent, "get_llm", lambda: llm)
         response = upload(client)
         assert response.status_code == 201
@@ -80,7 +72,7 @@ class TestVoiceNoteTrigger:
 
     def test_1_without_key_the_note_stays_pending(self, client, session, fake_transcription, monkeypatch):
         """With no Groq key the upload still works and the note waits for a manual retry."""
-        monkeypatch.setitem(runner.settings.transcription.as_dict(), "api_key", "")
+        monkeypatch.setitem(runner.settings.agents.as_dict(), "api_key", "")
         response = upload(client, AUDIO)
         assert response.status_code == 201
         session.expire_all()

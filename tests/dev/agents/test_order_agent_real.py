@@ -10,7 +10,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 
-from crm import models as m
+from el_setero_manolo_app import models as m
 
 from tests.utils.agent_cases import NoOrderCase, OrderCase, explain, orders_of, run_agent
 from tests.utils.factories import make_company, make_contact
@@ -95,8 +95,8 @@ class TestNoOrder:
     """When the note is ambiguous or incomplete the agent must not invent an order."""
 
     @pytest.mark.parametrize("case", NO_ORDER_CASES, ids=lambda c: c.id)
-    def test_0_no_order_and_an_alert_for_review(self, session, real_llm, catalog, case):
-        """No order is created; the note is flagged with an alert and the run needs review."""
+    def test_0_no_order_and_a_draft_for_the_user(self, session, real_llm, catalog, case):
+        """No order is created; what is known is saved as a draft, an alert asks the user and the run needs review."""
         for company_name, first, last in case.extra_contacts:
             company = catalog.get(company_name) or make_company(session, company_name)
             make_contact(session, company, first, last_name=last)
@@ -105,8 +105,10 @@ class TestNoOrder:
 
         assert orders_of(session) == [], f"An order was invented{trace}"
         assert execution.status == "requiere_revisión", trace
+        draft = session.scalars(select(m.OrderDraft)).unique().one()
+        assert draft.interaction_id == note.id and draft.reason.strip(), trace
         [alert] = session.scalars(select(m.Alert)).all()
-        assert alert.type == "nota_en_revision" and alert.interaction_id == note.id, trace
+        assert alert.type == "pedido_incompleto" and alert.interaction_id == note.id, trace
         assert alert.message.strip(), trace
 
     def test_1_note_that_is_not_an_order_is_only_linked(self, session, real_llm, catalog):

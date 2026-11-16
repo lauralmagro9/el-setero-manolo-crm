@@ -6,9 +6,9 @@ from decimal import Decimal
 
 from pypdf import PdfReader
 
-from crm import enums as e
-from crm import models as m
-from crm.services.invoice_pdf import render_invoice_pdf
+from el_setero_manolo_app import enums as e
+from el_setero_manolo_app import models as m
+from el_setero_manolo_app.crm.services.invoice_pdf import render_invoice_pdf
 
 
 def build_invoice(number="VDA-2026-0001", invoice_type=e.InvoiceType.VDA) -> m.Invoice:

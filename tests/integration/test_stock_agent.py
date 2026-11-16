@@ -5,8 +5,8 @@ from datetime import date, datetime, timedelta
 import pytest
 from sqlalchemy import select
 
-from crm import models as m
-from crm.services.agents import stock_agent
+from el_setero_manolo_app import models as m
+from el_setero_manolo_app.crm.services.agents import stock_agent
 
 from tests.utils.factories import make_company, make_lot, make_order
 from tests.utils.llm import say
@@ -140,6 +140,16 @@ class TestRunBehaviour:
         assert execution.agent_name == "stock_agent" and execution.status == "correcta"
         assert execution.output["low_stock"] == 1
         assert alerts_of(session, "stock_bajo")[0].created_by == "system"
+
+
+    def test_4_repeated_run_does_not_call_the_model_again(self, session, scripted_llm):
+        """The second run of the day finds the alert already there and spends no tokens wording it."""
+        make_lot(session, quantity="1")
+        today = date.today()
+        llm = scripted_llm(say("Queda poco Boletus: repón."))
+        assert stock_agent.run_stock_agent(session, today, llm).alerts_created == 1
+        assert stock_agent.run_stock_agent(session, today, llm).alerts_created == 0
+        assert len(llm.calls) == 1
 
 
 class TestAlertsApi:

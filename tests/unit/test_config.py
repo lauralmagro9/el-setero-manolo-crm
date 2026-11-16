@@ -2,7 +2,7 @@
 
 import pytest
 
-from crm.config import load_settings
+from el_setero_manolo_app.config import load_settings
 
 from tests.utils.seed import write_env
 

@@ -8,8 +8,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from crm import models as m
-from crm.enums import AllocationStatus
+from el_setero_manolo_app import models as m
+from el_setero_manolo_app.enums import AllocationStatus
 
 from tests.utils.seed import NOW, seed_order_with_lot
 

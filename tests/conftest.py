@@ -2,15 +2,16 @@
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
-from crm import models as m
-from crm.api import auth
-from crm.api.app import create_app
-from crm.config import settings
-from crm.db import get_engine, get_session
-from crm.security import secure_public_schema
-from crm.services import transcription
-from crm.views import create_views, drop_views
+from el_setero_manolo_app import models as m
+from el_setero_manolo_app.crm.api import auth
+from el_setero_manolo_app.crm.api.app import create_app
+from el_setero_manolo_app.config import settings
+from el_setero_manolo_app.db import get_engine, get_session
+from el_setero_manolo_app.security import secure_public_schema, secure_workspace_schema
+from el_setero_manolo_app.crm.services import transcription
+from el_setero_manolo_app.crm.views import create_views, drop_views
 
 from tests.utils.auth import generate_key, make_token
 from tests.utils.database import drop_all_tables, ensure_database
@@ -57,10 +58,13 @@ def engine():
     with engine.begin() as conn:
         drop_views(conn)
     drop_all_tables(engine, m.Base.metadata)
+    with engine.begin() as conn:
+        conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{settings.workspace.schema}"'))
     m.Base.metadata.create_all(engine)
     with engine.begin() as conn:
         create_views(conn)
         secure_public_schema(conn)
+        secure_workspace_schema(conn)
     yield engine
     with engine.begin() as conn:
         drop_views(conn)
@@ -129,7 +133,7 @@ def email_enabled(monkeypatch):
 @pytest.fixture
 def sent_emails(monkeypatch):
     """Replace the SMTP sender with a stub; return the list of emails it receives."""
-    from crm.services import invoices
+    from el_setero_manolo_app.crm.services import invoices
 
     sent = []
     monkeypatch.setattr(invoices, "send_email", lambda **kwargs: sent.append(kwargs))
@@ -164,8 +168,30 @@ def scripted_llm():
     return ScriptedLLM
 
 
+@pytest.fixture(autouse=True)
+def no_real_api_keys(request, monkeypatch):
+    """Blank the Groq keys of .env so no test can reach the real API by accident.
+
+    The tests marked `llm` are the only ones meant to call the real model, so they keep the key.
+    """
+    if request.node.get_closest_marker("llm"):
+        return
+    monkeypatch.setitem(settings.agents.as_dict(), "api_key", "")
+    monkeypatch.setitem(settings.transcription.as_dict(), "api_key", "")
+
+
 @pytest.fixture
 def groq_key(monkeypatch):
-    """Pretend the Groq key is configured (no call is ever made: the agents get a scripted model)."""
+    """Pretend the Groq keys are configured (no call is ever made: the agents get a scripted model)."""
+    monkeypatch.setitem(settings.agents.as_dict(), "api_key", "test-key")
     monkeypatch.setitem(settings.transcription.as_dict(), "api_key", "test-key")
 
+
+@pytest.fixture
+def memo_env(monkeypatch, tmp_path):
+    """Configure the memo export credentials and send its files to a temporary folder (returned)."""
+    monkeypatch.setitem(settings.supabase.as_dict(), "anon_key", "anon")
+    monkeypatch.setitem(settings.supabase.as_dict(), "username", "laura@example.com")
+    monkeypatch.setitem(settings.supabase.as_dict(), "password", "secret")
+    monkeypatch.setitem(settings.memo_export.as_dict(), "output_dir", str(tmp_path / "inbox"))
+    return tmp_path / "inbox"

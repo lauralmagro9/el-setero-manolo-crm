@@ -1,30 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, Mic, Pause, Play, RotateCcw, Square, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button, Card, ErrorMessage, Field, Input, PageHeader, Select } from '@/components/ui'
-import { api, ApiError } from '@/lib/api'
+import { ApiError } from '@/lib/api'
 import { useCompanies, useContacts } from '@/lib/hooks'
 import { addPending, listPending, removePending, type PendingRecording } from '@/lib/pendingRecordings'
+import { uploadVoiceNote } from '@/lib/recordings'
 import { INTERACTION_TYPES, type Interaction } from '@/lib/types'
+import { useRecorder } from '@/lib/useRecorder'
 import { formatClock, fullName, nowLocalInput } from '@/lib/utils'
-
-const MAX_SECONDS = Number(import.meta.env.VITE_MAX_RECORDING_SECONDS ?? 600)
-// webm/opus on Chrome and Android, mp4/aac on iOS Safari
-const MIME_CANDIDATES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']
-
-type Phase = 'idle' | 'recording' | 'paused' | 'review'
-
-/** Send one recording to the API (which transcribes it); the audio is never stored on the server. */
-async function uploadRecording(rec: PendingRecording): Promise<Interaction> {
-  const form = new FormData()
-  const ext = rec.mimeType.includes('mp4') ? 'm4a' : rec.mimeType.includes('ogg') ? 'ogg' : 'webm'
-  form.append('audio', new File([rec.blob], `nota.${ext}`, { type: rec.mimeType }))
-  form.append('type', rec.fields.type)
-  form.append('occurred_at', rec.fields.occurred_at)
-  if (rec.fields.company_id) form.append('company_id', rec.fields.company_id)
-  if (rec.fields.contact_id) form.append('contact_id', rec.fields.contact_id)
-  return api<Interaction>('/voice-notes', { method: 'POST', body: form })
-}
 
 /** Audio player for a Blob; the object URL is created once and released on unmount. */
 function BlobAudio({ blob }: { blob: Blob }) {
@@ -35,84 +19,23 @@ function BlobAudio({ blob }: { blob: Blob }) {
 
 export default function RecordPage() {
   const queryClient = useQueryClient()
-  const [phase, setPhase] = useState<Phase>('idle')
-  const [seconds, setSeconds] = useState(0)
-  const [blob, setBlob] = useState<Blob | null>(null)
-  const [audioUrl, setAudioUrl] = useState<string | null>(null)
-  const [error, setError] = useState<unknown>(null)
   const [saved, setSaved] = useState<Interaction | null>(null)
   const [uploading, setUploading] = useState(false)
   const [pending, setPending] = useState<PendingRecording[]>([])
   const [retrying, setRetrying] = useState<string | null>(null)
   const [fields, setFields] = useState({ company_id: '', contact_id: '', type: 'Otro', occurred_at: nowLocalInput() })
+  const { phase, seconds, blob, audioUrl, error, setError, start: startRecording, stop, togglePause, discard } =
+    useRecorder({ onStart: () => setFields((f) => ({ ...f, occurred_at: nowLocalInput() })) })
 
-  const recorder = useRef<MediaRecorder | null>(null)
-  const stream = useRef<MediaStream | null>(null)
-  const chunks = useRef<Blob[]>([])
-  const timer = useRef<number | undefined>(undefined)
   const companies = useCompanies({ page_size: 100 })
   const contacts = useContacts({ company_id: fields.company_id || undefined })
 
-  const refreshPending = useCallback(() => listPending().then(setPending).catch(() => setPending([])), [])
+  const refreshPending = useCallback(() => listPending('interaction').then(setPending).catch(() => setPending([])), [])
   useEffect(() => { refreshPending() }, [refreshPending])
-  useEffect(() => () => { // leaving the page: release the microphone
-    window.clearInterval(timer.current)
-    stream.current?.getTracks().forEach((t) => t.stop())
-  }, [])
-  useEffect(() => () => { if (audioUrl) URL.revokeObjectURL(audioUrl) }, [audioUrl])
 
-  const stop = useCallback(() => {
-    if (recorder.current && recorder.current.state !== 'inactive') recorder.current.stop()
-    window.clearInterval(timer.current)
-  }, [])
-
-  // Safety limit: stop automatically
-  useEffect(() => { if (phase === 'recording' && seconds >= MAX_SECONDS) stop() }, [phase, seconds, stop])
-
-  async function start() {
-    setError(null)
+  function start() {
     setSaved(null)
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setError(new Error('Este navegador no permite grabar audio (en el móvil hace falta HTTPS).'))
-      return
-    }
-    try {
-      stream.current = await navigator.mediaDevices.getUserMedia({ audio: true })
-    } catch {
-      setError(new Error('No se pudo acceder al micrófono. Revisa el permiso del navegador.'))
-      return
-    }
-    const mimeType = MIME_CANDIDATES.find((m) => MediaRecorder.isTypeSupported(m))
-    const rec = new MediaRecorder(stream.current, mimeType ? { mimeType } : undefined)
-    chunks.current = []
-    rec.ondataavailable = (e) => e.data.size && chunks.current.push(e.data)
-    rec.onstop = () => {
-      stream.current?.getTracks().forEach((t) => t.stop())
-      const result = new Blob(chunks.current, { type: rec.mimeType || mimeType || 'audio/webm' })
-      setBlob(result)
-      setAudioUrl(URL.createObjectURL(result))
-      setPhase('review')
-    }
-    recorder.current = rec
-    rec.start(1000)
-    setSeconds(0)
-    setFields((f) => ({ ...f, occurred_at: nowLocalInput() }))
-    timer.current = window.setInterval(() => setSeconds((s) => s + 1), 1000)
-    setPhase('recording')
-  }
-
-  function togglePause() {
-    const rec = recorder.current
-    if (!rec) return
-    if (rec.state === 'recording') {
-      rec.pause(); window.clearInterval(timer.current); setPhase('paused')
-    } else if (rec.state === 'paused') {
-      rec.resume(); timer.current = window.setInterval(() => setSeconds((s) => s + 1), 1000); setPhase('recording')
-    }
-  }
-
-  function discard() {
-    setBlob(null); setAudioUrl(null); setSeconds(0); setError(null); setPhase('idle')
+    return startRecording()
   }
 
   async function send() {
@@ -120,22 +43,22 @@ export default function RecordPage() {
     setUploading(true)
     setError(null)
     const rec: PendingRecording = {
-      id: crypto.randomUUID(), blob, mimeType: blob.type, createdAt: new Date().toISOString(),
+      id: crypto.randomUUID(), blob, mimeType: blob.type, createdAt: new Date().toISOString(), target: 'interaction',
       fields: {
         type: fields.type, occurred_at: fields.occurred_at,
         company_id: fields.company_id || undefined, contact_id: fields.contact_id || undefined,
       },
     }
     try {
-      setSaved(await uploadRecording(rec))
+      setSaved(await uploadVoiceNote(rec))
       queryClient.invalidateQueries()
       discard()
     } catch (e) {
       // Keep the audio in the browser so nothing is lost; it can be retried later
       await addPending({ ...rec, error: e instanceof Error ? e.message : 'Error desconocido' })
       await refreshPending()
-      setError(e)
       discard()
+      setError(e)
     } finally {
       setUploading(false)
     }
@@ -144,7 +67,7 @@ export default function RecordPage() {
   async function retry(rec: PendingRecording) {
     setRetrying(rec.id)
     try {
-      setSaved(await uploadRecording(rec))
+      setSaved(await uploadVoiceNote(rec))
       await removePending(rec.id) // only now, once the server confirmed it
       queryClient.invalidateQueries()
     } catch (e) {

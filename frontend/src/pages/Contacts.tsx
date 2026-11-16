@@ -26,7 +26,7 @@ export default function ContactsPage() {
             <Card key={c.id} className="flex items-start justify-between gap-2">
               <div className="text-sm">
                 <p className="font-semibold">{fullName(c.first_name, c.last_name)} {c.is_primary && <Badge tone="yellow">Principal</Badge>}</p>
-                <Link to={`/empresas/${c.company.id}`} className="text-primary hover:underline">{c.company.name}</Link>
+                <Link to={`/crm/empresas/${c.company.id}`} className="text-primary hover:underline">{c.company.name}</Link>
                 {c.position && <p className="text-muted">{c.position}</p>}
                 {c.phone && <a href={`tel:${c.phone}`} className="block">{c.phone}</a>}
                 {c.email && <a href={`mailto:${c.email}`} className="block">{c.email}</a>}

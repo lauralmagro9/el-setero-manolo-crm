@@ -47,17 +47,17 @@ export default function DashboardPage() {
     <>
       <PageHeader title="Inicio" />
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Kpi label={`Interacciones (${data.short_window_days} días)`} value={data.interactions_short_window} to="/interacciones" />
-        <Kpi label={`Interacciones (${data.long_window_days} días)`} value={data.interactions_long_window} to="/interacciones" />
-        <Kpi label="Notas pendientes de procesar" value={data.pending_interactions} to="/interacciones" />
-        <Kpi label="Notas de voz sin asignar" value={data.unassigned_voice_notes} to="/interacciones" />
+        <Kpi label={`Interacciones (${data.short_window_days} días)`} value={data.interactions_short_window} to="/crm/interacciones" />
+        <Kpi label={`Interacciones (${data.long_window_days} días)`} value={data.interactions_long_window} to="/crm/interacciones" />
+        <Kpi label="Notas pendientes de procesar" value={data.pending_interactions} to="/crm/interacciones" />
+        <Kpi label="Notas de voz sin asignar" value={data.unassigned_voice_notes} to="/crm/interacciones" />
       </div>
 
       <Card className="mb-6">
         <h2 className="mb-3 font-semibold">Clientes por estado</h2>
         <div className="flex flex-wrap gap-2">
           {pipeline.map((p) => (
-            <Link key={p.customer_status} to={`/empresas?customer_status=${encodeURIComponent(p.customer_status)}`}>
+            <Link key={p.customer_status} to={`/crm/empresas?customer_status=${encodeURIComponent(p.customer_status)}`}>
               <Badge tone={p.count ? 'green' : 'neutral'}>{p.customer_status}: {p.count}</Badge>
             </Link>
           ))}

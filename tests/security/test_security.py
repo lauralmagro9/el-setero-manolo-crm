@@ -2,8 +2,8 @@
 
 from sqlalchemy import text
 
-from crm.config import settings
-from crm.security import secure_public_schema
+from el_setero_manolo_app.config import settings
+from el_setero_manolo_app.security import secure_public_schema
 
 TABLES_WITHOUT_RLS = """
     SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -19,6 +19,33 @@ def existing_roles(conn) -> list[str]:
     """Return the configured API roles that exist in the test database."""
     found = set(conn.execute(text("SELECT rolname FROM pg_roles")).scalars())
     return [r for r in settings.security.api_roles if r in found]
+
+
+class TestSecureWorkspaceSchema:
+    """Tests for the workspace schema (voice memos): it is closed to the API roles too."""
+
+    def test_0_workspace_tables_have_row_level_security(self, engine):
+        """No workspace table may be left without RLS."""
+        with engine.connect() as conn:
+            names = conn.execute(
+                text("SELECT tablename FROM pg_tables WHERE schemaname = :s"), {"s": settings.workspace.schema}
+            ).scalars().all()
+            assert "voice_memo" in names
+            open_tables = conn.execute(text(
+                "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = :s AND c.relkind = 'r' AND NOT c.relrowsecurity"
+            ), {"s": settings.workspace.schema}).scalars().all()
+            assert open_tables == []
+
+    def test_1_api_roles_cannot_read_workspace_tables(self, engine):
+        """anon and authenticated have no SELECT on the voice memos."""
+        with engine.connect() as conn:
+            leaks = [
+                role for role in existing_roles(conn)
+                if conn.execute(text("SELECT has_table_privilege(:r, :t, 'SELECT')"),
+                                {"r": role, "t": f"{settings.workspace.schema}.voice_memo"}).scalar()
+            ]
+            assert leaks == []
 
 
 class TestSecurePublicSchema:

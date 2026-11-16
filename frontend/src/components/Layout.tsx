@@ -1,20 +1,20 @@
-import { Bell, Building2, ClipboardList, ContactRound, FileText, Package, KanbanSquare, LayoutDashboard, LogOut, MessageSquare, Mic, Moon, Sun } from 'lucide-react'
+import { ArrowLeft, Bell, Building2, ClipboardList, ContactRound, FileText, Package, KanbanSquare, LayoutDashboard, LogOut, MessageSquare, Mic, Moon, Sun } from 'lucide-react'
 import { useState } from 'react'
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/lib/auth'
 import { useUnreadAlertCount } from '@/lib/hooks'
 import { supabase } from '@/lib/supabase'
 import { cn } from '@/lib/utils'
 
 const NAV: { to: string; label: string; icon: typeof FileText; end?: boolean }[] = [
-  { to: '/', label: 'Inicio', icon: LayoutDashboard, end: true },
-  { to: '/empresas', label: 'Empresas', icon: Building2 },
-  { to: '/pipeline', label: 'Pipeline', icon: KanbanSquare },
-  { to: '/contactos', label: 'Contactos', icon: ContactRound },
-  { to: '/interacciones', label: 'Notas', icon: MessageSquare },
-  { to: '/pedidos', label: 'Pedidos', icon: ClipboardList },
-  { to: '/facturas', label: 'Facturas', icon: FileText, end: true },
-  { to: '/productos', label: 'Productos', icon: Package },
+  { to: '/crm', label: 'Inicio', icon: LayoutDashboard, end: true },
+  { to: '/crm/empresas', label: 'Empresas', icon: Building2 },
+  { to: '/crm/pipeline', label: 'Pipeline', icon: KanbanSquare },
+  { to: '/crm/contactos', label: 'Contactos', icon: ContactRound },
+  { to: '/crm/interacciones', label: 'Notas', icon: MessageSquare },
+  { to: '/crm/pedidos', label: 'Pedidos', icon: ClipboardList },
+  { to: '/crm/facturas', label: 'Facturas', icon: FileText, end: true },
+  { to: '/crm/productos', label: 'Productos', icon: Package },
 ]
 
 function ThemeToggle() {
@@ -37,7 +37,7 @@ function AlertBell() {
   const { data } = useUnreadAlertCount()
   const unread = data?.unread ?? 0
   return (
-    <NavLink to="/alertas" aria-label={`Alertas sin leer: ${unread}`} className="relative rounded-lg p-2 hover:bg-primary-soft">
+    <NavLink to="/crm/alertas" aria-label={`Alertas sin leer: ${unread}`} className="relative rounded-lg p-2 hover:bg-primary-soft">
       <Bell className="size-5" />
       {unread > 0 && (
         <span className="absolute -top-0.5 -right-0.5 flex min-w-5 items-center justify-center rounded-full bg-danger px-1 text-[11px] font-bold text-white">
@@ -52,14 +52,17 @@ function AlertBell() {
 export default function Layout() {
   const { session } = useAuth()
   const navigate = useNavigate()
-  const recording = useLocation().pathname === '/grabar'
+  const recording = useLocation().pathname === '/crm/grabar'
 
   return (
     <div className="flex min-h-dvh">
       <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r border-border bg-card p-4 md:flex">
+        <Link to="/" className="mb-2 flex items-center gap-1 text-sm text-muted hover:underline">
+          <ArrowLeft className="size-4" /> Todas las apps
+        </Link>
         <img src="/logo.png" alt="El Setero" className="mx-auto mb-4 w-32" />
         <button
-          onClick={() => navigate('/grabar')}
+          onClick={() => navigate('/crm/grabar')}
           className="mb-4 flex items-center justify-center gap-2 rounded-lg bg-accent py-3 font-semibold text-accent-foreground hover:bg-accent-strong"
         >
           <Mic className="size-5" /> Grabar nota
@@ -90,7 +93,10 @@ export default function Layout() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between border-b border-border bg-card px-4 py-2 md:hidden">
-          <img src="/logo.png" alt="El Setero" className="h-10" />
+          <div className="flex items-center gap-1">
+            <Link to="/" aria-label="Todas las apps" className="rounded-lg p-2 hover:bg-primary-soft"><ArrowLeft className="size-5" /></Link>
+            <img src="/logo.png" alt="El Setero" className="h-10" />
+          </div>
           <div className="flex">
             <AlertBell />
             <ThemeToggle />
@@ -106,7 +112,7 @@ export default function Layout() {
 
       {!recording && (
         <button
-          onClick={() => navigate('/grabar')}
+          onClick={() => navigate('/crm/grabar')}
           aria-label="Grabar nota de voz"
           className="fixed right-4 bottom-20 z-40 flex size-14 items-center justify-center rounded-full bg-accent text-accent-foreground shadow-lg hover:bg-accent-strong md:hidden"
         >

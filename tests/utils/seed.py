@@ -7,7 +7,7 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from crm import models as m
+from el_setero_manolo_app import models as m
 
 NOW = datetime(2026, 11, 10, 12, 0)
 

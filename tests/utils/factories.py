@@ -3,7 +3,7 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from crm import models as m
+from el_setero_manolo_app import models as m
 
 
 def make_company(session, name="Restaurante X", **overrides):

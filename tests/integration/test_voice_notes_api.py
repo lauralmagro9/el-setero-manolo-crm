@@ -2,9 +2,9 @@
 
 from sqlalchemy import func, select
 
-from crm import models as m
-from crm.services import transcription
-from crm.services.errors import TranscriptionError
+from el_setero_manolo_app import models as m
+from el_setero_manolo_app.crm.services import transcription
+from el_setero_manolo_app.crm.services.errors import TranscriptionError
 
 from tests.utils.factories import make_company
 
@@ -62,7 +62,7 @@ class TestVoiceNotes:
 
     def test_4_too_large(self, client, session, fake_transcription, monkeypatch):
         """Audio over voice_notes.max_size_mb is rejected with 413."""
-        from crm.config import settings
+        from el_setero_manolo_app.config import settings
         monkeypatch.setitem(settings.voice_notes.as_dict(), "max_size_mb", 0.001)
         assert upload(client, content=b"x" * 2000).status_code == 413
         assert fake_transcription == []
@@ -93,7 +93,7 @@ class TestTranscribeAudio:
 
     def test_0_missing_key_raises(self, monkeypatch):
         """Without TRANSCRIPTION_API_KEY a clear TranscriptionError is raised."""
-        from crm.config import settings
+        from el_setero_manolo_app.config import settings
         monkeypatch.setitem(settings.transcription.as_dict(), "api_key", "")
         try:
             transcription.transcribe_audio(AUDIO, "audio/webm")
@@ -104,7 +104,7 @@ class TestTranscribeAudio:
 
     def test_1_sends_audio_to_groq_whisper(self, monkeypatch):
         """The clip is sent to the configured Whisper model with a matching file name and language."""
-        from crm.config import settings
+        from el_setero_manolo_app.config import settings
         monkeypatch.setitem(settings.transcription.as_dict(), "api_key", "test-key")
         sent = {}
 
@@ -125,7 +125,7 @@ class TestTranscribeAudio:
 
     def test_2_groq_error_is_wrapped(self, monkeypatch):
         """Any SDK failure becomes a TranscriptionError."""
-        from crm.config import settings
+        from el_setero_manolo_app.config import settings
         monkeypatch.setitem(settings.transcription.as_dict(), "api_key", "test-key")
 
         class BrokenGroq:

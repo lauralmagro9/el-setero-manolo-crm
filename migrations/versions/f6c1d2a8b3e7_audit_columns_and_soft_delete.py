@@ -11,8 +11,8 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-from crm.security import secure_public_schema
-from crm.views import create_views, drop_views
+from el_setero_manolo_app.security import secure_public_schema
+from el_setero_manolo_app.crm.views import create_views, drop_views
 
 
 # revision identifiers, used by Alembic.

@@ -26,7 +26,7 @@ export default function CompanyDetailPage() {
 
   return (
     <>
-      <Link to="/empresas" className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:underline"><ArrowLeft className="size-4" /> Empresas</Link>
+      <Link to="/crm/empresas" className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:underline"><ArrowLeft className="size-4" /> Empresas</Link>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">{company.name}</h1>
@@ -39,7 +39,7 @@ export default function CompanyDetailPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => setDialog('company')}><Pencil className="size-4" /> Editar</Button>
-          <DeleteButton path={`/companies/${company.id}`} label="Borrar empresa" onDone={() => navigate('/empresas')}
+          <DeleteButton path={`/companies/${company.id}`} label="Borrar empresa" onDone={() => navigate('/crm/empresas')}
             confirmText={`¿Borrar «${company.name}»? También se ocultarán sus contactos, interacciones y pedidos. Si tiene facturas, no se podrá borrar.`} />
         </div>
       </div>

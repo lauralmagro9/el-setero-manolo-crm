@@ -15,7 +15,7 @@ function CompanyCard({ company }: { company: Company }) {
       className={cn('cursor-grab', isDragging && 'z-10 opacity-80')}
     >
       <Card className="p-3">
-        <Link to={`/empresas/${company.id}`} className="font-medium hover:underline" onPointerDown={(e) => e.stopPropagation()}>
+        <Link to={`/crm/empresas/${company.id}`} className="font-medium hover:underline" onPointerDown={(e) => e.stopPropagation()}>
           {company.name}
         </Link>
         {company.city && <p className="text-xs text-muted">{company.city}</p>}

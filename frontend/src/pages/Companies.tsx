@@ -56,7 +56,7 @@ export default function CompaniesPage() {
               </thead>
               <tbody>
                 {data.items.map((c: Company) => (
-                  <tr key={c.id} onClick={() => navigate(`/empresas/${c.id}`)} className="cursor-pointer border-t border-border hover:bg-primary-soft">
+                  <tr key={c.id} onClick={() => navigate(`/crm/empresas/${c.id}`)} className="cursor-pointer border-t border-border hover:bg-primary-soft">
                     <td className="p-3 font-medium">{c.name}</td>
                     <td className="p-3 capitalize">{c.type.join(', ')}</td>
                     <td className="p-3">{c.customer_status && <Badge tone="green">{c.customer_status}</Badge>}</td>
@@ -70,7 +70,7 @@ export default function CompaniesPage() {
           {/* Phone: cards */}
           <div className="flex flex-col gap-3 md:hidden">
             {data.items.map((c: Company) => (
-              <Link key={c.id} to={`/empresas/${c.id}`}>
+              <Link key={c.id} to={`/crm/empresas/${c.id}`}>
                 <Card className="flex flex-col gap-1">
                   <span className="font-semibold">{c.name}</span>
                   <span className="text-sm capitalize text-muted">{c.type.join(', ')}{c.city && ` · ${c.city}`}</span>
@@ -92,7 +92,7 @@ export default function CompaniesPage() {
 
       {creating && (
         <Modal title="Nueva empresa" onClose={() => setCreating(false)}>
-          <CompanyForm onDone={(c) => navigate(`/empresas/${c.id}`)} />
+          <CompanyForm onDone={(c) => navigate(`/crm/empresas/${c.id}`)} />
         </Modal>
       )}
     </>

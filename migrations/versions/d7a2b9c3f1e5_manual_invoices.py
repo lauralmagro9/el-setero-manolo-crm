@@ -10,10 +10,10 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-from crm import enums as e
-from crm.security import secure_public_schema
-from crm.utils import enum_column
-from crm.views import INVOICE_BALANCE
+from el_setero_manolo_app import enums as e
+from el_setero_manolo_app.security import secure_public_schema
+from el_setero_manolo_app.utils import enum_column
+from el_setero_manolo_app.crm.views import INVOICE_BALANCE
 
 
 # revision identifiers, used by Alembic.

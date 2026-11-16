@@ -3,25 +3,20 @@
 import pytest
 from sqlalchemy import select
 
-from crm import models as m
-from crm.services.agents import order_agent
+from el_setero_manolo_app import models as m
+from el_setero_manolo_app.crm.services.agents import order_agent
 
 from tests.utils.factories import make_company, make_contact, make_product, make_voice_note
-from tests.utils.llm import call, say
+from tests.utils.llm import extraction
 
 
 @pytest.fixture
 def draft(session, scripted_llm):
     """Return a pending draft: Alberto (Restaurante X) asked for "chantarelas" but the product is unknown."""
     company = make_company(session, "Restaurante X")
-    contact = make_contact(session, company, "Alberto", last_name="García")
+    make_contact(session, company, "Alberto", last_name="García")
     note = make_voice_note(session, transcript="Alberto quiere unas chantarelas")
-    llm = scripted_llm(
-        call("save_order_draft", company_id=str(company.id), contact_id=str(contact.id),
-             items=[{"product_name": "chantarelas", "quantity": 5, "unit": "kg"}],
-             reason="No encuentro el producto «chantarelas»"),
-        say("Borrador guardado"),
-    )
+    llm = scripted_llm(extraction(contact="Alberto", items=[("chantarelas", 5, "kg")]))
     order_agent.process_interaction(session, note.id, llm)
     return session.scalars(select(m.OrderDraft)).unique().one()
 
@@ -41,41 +36,45 @@ class TestAgentCreatesDrafts:
         note = draft.interaction
         assert note.processing_status == "procesada" and note.company_id == draft.company_id
 
-    def test_1_unknown_ids_are_dropped_not_stored(self, session, scripted_llm):
-        """Invented ids from the model never reach the draft: the fields stay empty for the user."""
+    def test_1_unknown_ids_are_dropped_not_stored(self, session):
+        """Ids that point to nothing never reach the draft: the fields stay empty for the user."""
         note = make_voice_note(session)
         ghost = "00000000-0000-0000-0000-000000000001"
-        llm = scripted_llm(
-            call("save_order_draft", company_id=ghost, items=[{"product_name": "setas", "product_id": ghost,
-                                                                 "quantity": "mucho"}], reason="Nada claro"),
-            say("ok"),
-        )
-        execution = order_agent.process_interaction(session, note.id, llm)
+        result = order_agent.OrderToolbox(session, note).run("save_order_draft", {
+            "company_id": ghost, "reason": "Nada claro",
+            "items": [{"product_name": "setas", "product_id": ghost, "quantity": "mucho"}],
+        })
+        saved = session.scalars(select(m.OrderDraft)).unique().one()
+        assert result["draft_id"] == str(saved.id) and saved.company_id is None
+        assert saved.items == [{"product_id": None, "product_name": "setas", "quantity": None, "unit": None}]
+
+    def test_2_unknown_customer_and_vague_quantity_leave_a_draft_to_review(self, session, scripted_llm):
+        """Nothing identifies the customer and no amount is given: a draft with the product name, to be completed."""
+        note = make_voice_note(session)
+        execution = order_agent.process_interaction(session, note.id, scripted_llm(extraction(items=[("setas", None)])))
         saved = session.scalars(select(m.OrderDraft)).unique().one()
         assert saved.company_id is None
         assert saved.items == [{"product_id": None, "product_name": "setas", "quantity": None, "unit": None}]
         assert execution.status == "requiere_revisión"
         assert execution.output["is_order"] is True and execution.output["draft_id"] == str(saved.id)
+        assert "no dice de qué cliente" in saved.reason
 
-    def test_2_note_that_is_not_an_order_is_classified_as_such(self, session, scripted_llm):
+    def test_3_note_that_is_not_an_order_is_classified_as_such(self, session, scripted_llm):
         """A comment is just processed: no order, no draft and the output says it was not an order."""
         note = make_voice_note(session, transcript="Recuerda llamar al proveedor")
-        execution = order_agent.process_interaction(session, note.id, scripted_llm(say("No es un pedido")))
+        execution = order_agent.process_interaction(session, note.id, scripted_llm(extraction("not_order")))
         assert execution.output["is_order"] is False
         assert session.scalars(select(m.OrderDraft)).unique().all() == []
 
-    def test_3_order_cannot_be_created_after_a_draft(self, session, scripted_llm):
+    def test_4_order_cannot_be_created_after_a_draft(self, session):
         """One note gives a draft or an order, never both."""
         company = make_company(session)
         product = make_product(session)
-        note = make_voice_note(session)
-        llm = scripted_llm(
-            call("save_order_draft", items=[{"product_name": "boletus"}], reason="Falta la cantidad"),
-            call("create_order", company_id=str(company.id), items=[{"product_id": str(product.id), "quantity": 1}]),
-            say("ok"),
-        )
-        execution = order_agent.process_interaction(session, note.id, llm)
-        assert "error" in execution.tool_calls[1]["result"]
+        toolbox = order_agent.OrderToolbox(session, make_voice_note(session))
+        toolbox.run("save_order_draft", {"items": [{"product_name": "boletus"}], "reason": "Falta la cantidad"})
+        result = toolbox.run("create_order", {
+            "company_id": str(company.id), "items": [{"product_id": str(product.id), "quantity": 1}]})
+        assert "error" in result
         assert session.scalars(select(m.Order)).unique().all() == []
 
 
@@ -125,8 +124,7 @@ class TestDraftsApi:
     def test_4_missing_company_and_quantity_are_reported(self, client, session, scripted_llm):
         """Without customer or quantity those two things are listed as missing."""
         note = make_voice_note(session)
-        order_agent.process_interaction(session, note.id, scripted_llm(
-            call("save_order_draft", items=[{"product_name": "boletus"}], reason="Poco claro"), say("ok")))
+        order_agent.process_interaction(session, note.id, scripted_llm(extraction(items=[("boletus", None)])))
         [item] = client.get("/api/order-drafts").json()
         assert item["missing"] == ["la empresa del pedido", "el producto de «boletus»", "la cantidad de «boletus»"]
 

@@ -4,7 +4,7 @@ import httpx
 import pytest
 from sqlalchemy import func, select, text
 
-from crm import models as m
+from el_setero_manolo_app import models as m
 
 pytestmark = pytest.mark.e2e
 

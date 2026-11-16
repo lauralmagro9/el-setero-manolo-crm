@@ -81,6 +81,11 @@ default_actor = "system"
 # Supabase roles that must NOT access the data directly (only the backend may)
 api_roles = ["anon", "authenticated"]
 
+[workspace]
+# Postgres schema for everything that is not CRM data (voice memos, later the article publisher).
+# Nothing in it points at the CRM tables; the CRM never reads from it.
+schema = "workspace"
+
 [supabase]
 # Supabase Auth: the API validates the JWT of every request against these keys
 url = "http://127.0.0.1:54321"
@@ -90,6 +95,17 @@ jwt_audience = "authenticated"
 jwks_algorithms = ["ES256", "RS256"]
 # Only for projects still using the legacy shared secret (HS256); leave empty otherwise
 jwt_secret = ""
+# Login used by scripts that call the API as a user (el_setero_manolo_app.notas.export_memos): set them in .env
+anon_key = ""
+username = ""
+password = ""
+
+[memo_export]
+# Base URL of the API the daily task pulls the pending voice memos from
+api_url = "http://127.0.0.1:8000"
+# Folder (relative to the project root) where `pull` writes its JSON files; `ack` moves them to done/
+output_dir = "memos-inbox"
+timeout_seconds = 30
 
 [api]
 title = "El Setero Manolo CRM"
@@ -106,7 +122,7 @@ max_page_size = 100
 enabled = true
 url = "https://nominatim.openstreetmap.org/search"
 # Nominatim's usage policy requires an identifying User-Agent
-user_agent = "el-setero-manolo-crm"
+user_agent = "el-setero-manolo-app"
 language = "es"
 timeout_seconds = 5
 # Keys of the result "address" object, in order of preference, for each field
@@ -188,18 +204,27 @@ default_extension = "webm"
 # Run the order agent in the background right after a voice note is uploaded.
 # It is skipped (the note stays pending) while the Groq key is missing.
 auto_process = true
-# Groq chat model with tool calling used by the agents.
+# Groq chat model used by the agents (it must support JSON schema outputs).
 model = "openai/gpt-oss-20b"
 api_key = ""
 timeout_seconds = 60
 # Retries (with the wait Groq asks for) when the rate limit is hit
 max_retries = 6
 temperature = 0.0
-# Safety limit of model <-> tool round trips per voice note
-max_tool_rounds = 8
+# The data the model extracts from a voice note must fit a JSON schema. When the answer is not valid
+# (broken JSON, does not fit the schema, Groq answers 400 json_validate_failed) ask again this many times,
+# with a little temperature so the new answer differs from the failed one
+extraction_retries = 3
+retry_temperature = 0.3
+# Ask Groq to enforce the schema while generating (constrained decoding). The answer is always validated
+# afterwards; turn it off if the chosen model does not support it
+strict_schema = true
+# A voice note still 'procesando' after this many minutes is considered abandoned (the process died):
+# process-pending frees it (retried, or closed if it already produced an order or draft)
+processing_timeout_minutes = 15
 # Voice notes processed per call of POST /api/agents/process-pending
 batch_size = 10
-# Fuzzy name matching (0-1) used by the find_contact / find_product tools
+# Fuzzy name matching (0-1) used to find the customer and the products of a note
 match_cutoff = 0.7
 max_candidates = 5
 
@@ -213,24 +238,19 @@ Today is {weekday} {today}. Calendar of the coming days:
 {calendar}
 Resolve relative dates ("mañana", "el viernes", "la semana que viene") ONLY with this calendar; \
 a weekday means its next occurrence.
-First decide whether the note is an ORDER (the customer asks for products) or not (a follow-up, a \
-comment, a reminder). Then work with the tools:
-1. find_contact to identify the customer. Search with the person's name OR the company name only, \
-never a whole phrase (search "Marta", not "Marta del Bar Y"); if nothing is found, try the other name.
-2. find_product for every product mentioned; customers use alternative names \
-(e.g. "chantarelas" are "rebozuelos").
-3. If it is an order and EVERYTHING is certain (one clear customer, every product found, every quantity \
-given), call create_order once with the quantities and, when mentioned, the delivery date (YYYY-MM-DD). \
-If no delivery date is mentioned, create the order without one (never invent it: the user is asked to fill \
-it in). Use link_interaction to attach the note to the customer.
-4. If it is an order but something is missing, not found or ambiguous (customer, a product, a quantity), \
-do NOT create it: call save_order_draft once with everything you do know (leave out what you do not know, \
-keep product_name as the customer said it) and the reason in Spanish. The user will complete it.
-5. If the note is not an order, only call link_interaction when the customer is clear.
-NEVER guess or invent data. If the note asks for products you MUST end with either create_order or \
-save_order_draft: never finish silently. Use flag_for_review only when you cannot even tell what the \
-note is about. Both save_order_draft and flag_for_review are final: call them only after trying the \
-searches. When done, answer with one short sentence in Spanish."""
+Your only job is to EXTRACT what the note says into the requested JSON; you do not look anything up.
+- kind: "order" when the customer asks for products; "not_order" for a follow-up, a comment or a \
+reminder; "unclear" only when you cannot even tell what the note is about.
+- contact_name and company_name: exactly as said, one name in each ("Marta del Bar Y" -> contact_name \
+"Marta", company_name "Bar Y"). Use null for the one that is not said.
+- items: one per product, product_name as the speaker said it (keep nicknames such as "chantarelas" and \
+misspellings). quantity in kilograms as a number ("diez kilos" -> 10, "kilo y medio" -> 1.5, \
+"quinientos gramos" -> 0.5); null when no amount is said or it is vague ("unas cuantas cajas"). Empty list \
+when it is not an order.
+- delivery_date: YYYY-MM-DD, only when the note gives or implies a date, resolved with the calendar; \
+otherwise null (never invent it).
+- summary: one short sentence in Spanish.
+NEVER guess or invent data: use null for whatever the note does not say."""
 
 [agents.stock]
 # Alert severities (info, aviso, critico)

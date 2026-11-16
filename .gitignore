@@ -5,3 +5,7 @@ __pycache__/
 *.pid
 *.log
 
+
+# Files the daily voice-memo task pulls (transcripts are private)
+memos-inbox/
+el_setero_manolo_app/notas/.env.memos

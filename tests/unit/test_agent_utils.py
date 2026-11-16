@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from crm.services.agents.utils import calendar_hint, match_score, normalize_text
+from el_setero_manolo_app.crm.services.agents.utils import calendar_hint, match_score, normalize_text
 
 
 class TestNormalizeText:

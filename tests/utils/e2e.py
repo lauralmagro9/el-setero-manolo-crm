@@ -13,7 +13,7 @@ import httpx
 from sqlalchemy import Engine, text
 from sqlalchemy.engine import make_url
 
-from crm.config import PROJECT_ROOT, settings
+from el_setero_manolo_app.config import PROJECT_ROOT, settings
 
 
 logger = logging.getLogger(__name__)
@@ -120,7 +120,7 @@ def start_server(static_dir: Path) -> int:
     )
     with open(log_file, "wb") as log:
         process = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "--factory", "crm.api.app:create_app",
+            [sys.executable, "-m", "uvicorn", "--factory", "el_setero_manolo_app.crm.api.app:create_app",
              "--host", settings.e2e.host, "--port", str(settings.e2e.port)],
             cwd=PROJECT_ROOT, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, **detach,
         )

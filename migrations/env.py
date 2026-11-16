@@ -18,16 +18,19 @@ if config.config_file_name is not None:
 # for 'autogenerate' support
 # from myapp import mymodel
 # target_metadata = mymodel.Base.metadata
-from crm.config import settings
-from crm.models import Base
+from el_setero_manolo_app.config import settings
+from el_setero_manolo_app.models import Base
 
 target_metadata = Base.metadata
 config.set_main_option("sqlalchemy.url", settings.database.url.replace("%", "%%"))
 
 
+MANAGED_SCHEMAS = (None, "public", settings.workspace.schema)
+
+
 def include_object(obj, name, type_, reflected, compare_to):
-    """Manage only the `public` schema: never touch Supabase's own schemas (auth, storage...)."""
-    if type_ == "table" and getattr(obj, "schema", None) not in (None, "public"):
+    """Manage only `public` and the workspace schema: never touch Supabase's own schemas (auth, storage...)."""
+    if type_ == "table" and getattr(obj, "schema", None) not in MANAGED_SCHEMAS:
         return False
     return True
 
@@ -79,7 +82,7 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
-            include_schemas=False,
+            include_schemas=True,
             include_object=include_object,
         )
 

@@ -9,7 +9,7 @@ from typing import Sequence, Union
 
 from alembic import op
 
-from crm.security import secure_public_schema, unsecure_public_schema
+from el_setero_manolo_app.security import secure_public_schema, unsecure_public_schema
 
 
 # revision identifiers, used by Alembic.

@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
+import PortalLayout from './components/PortalLayout'
 import { Spinner } from './components/ui'
 import { useAuth } from './lib/auth'
 import AlertsPage from './pages/Alerts'
@@ -7,10 +8,12 @@ import CompanyDetailPage from './pages/CompanyDetail'
 import CompaniesPage from './pages/Companies'
 import ContactsPage from './pages/Contacts'
 import DashboardPage from './pages/Dashboard'
+import HomePage from './pages/Home'
 import InteractionsPage from './pages/Interactions'
 import InvoicesPage from './pages/Invoices'
 import NewInvoicePage from './pages/NewInvoice'
 import LoginPage from './pages/Login'
+import NotesPage from './pages/Notes'
 import OrdersPage from './pages/Orders'
 import PipelinePage from './pages/Pipeline'
 import ProductsPage from './pages/Products'
@@ -22,7 +25,11 @@ export default function App() {
   if (!session) return <LoginPage />
   return (
     <Routes>
-      <Route element={<Layout />}>
+      <Route element={<PortalLayout />}>
+        <Route index element={<HomePage />} />
+        <Route path="notas" element={<NotesPage />} />
+      </Route>
+      <Route path="crm" element={<Layout />}>
         <Route index element={<DashboardPage />} />
         <Route path="empresas" element={<CompaniesPage />} />
         <Route path="empresas/:id" element={<CompanyDetailPage />} />
@@ -35,8 +42,9 @@ export default function App() {
         <Route path="alertas" element={<AlertsPage />} />
         <Route path="productos" element={<ProductsPage />} />
         <Route path="grabar" element={<RecordPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<Navigate to="/crm" replace />} />
       </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   )
 }
