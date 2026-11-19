@@ -1,6 +1,7 @@
 """Endpoints of voice memos: personal notes kept outside the CRM and exported once a day."""
 
 import uuid
+from datetime import date
 
 from fastapi import APIRouter, Depends, File, UploadFile, status
 from sqlalchemy.orm import Session
@@ -35,12 +36,19 @@ def upload_voice_memo(
 @router.get("", response_model=s.Page[s.VoiceMemoOut])
 def list_voice_memos(
     export_status: e.MemoExportStatus | None = None,
+    recorded_from: date | None = None,
+    recorded_before: date | None = None,
     paging: PageParams = Depends(),
     db: Session = Depends(get_db),
 ):
-    """List memos, newest first (`?export_status=pendiente` gives what the daily task still has to pick up)."""
+    """List memos, newest first.
+
+    `?export_status=pendiente` gives what the daily task still has to pick up. `recorded_from`
+    (included) and `recorded_before` (excluded) are days, used to split today's memos from older ones.
+    """
     items, total = svc.list_voice_memos(
-        db, export_status=export_status, page=paging.page, page_size=paging.page_size
+        db, export_status=export_status, recorded_from=recorded_from, recorded_before=recorded_before,
+        page=paging.page, page_size=paging.page_size,
     )
     return s.Page(items=items, total=total, page=paging.page, page_size=paging.page_size)
 

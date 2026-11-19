@@ -19,57 +19,26 @@ import httpx
 
 from ..config import PROJECT_ROOT, Section, load_settings, settings as default_settings
 from ..logging_config import setup_logging
+from ..utils import ExportError, fetch_all_pages, request_with_retry, supabase_login
 
 logger = logging.getLogger(__name__)
 
 DONE_FOLDER = "done"
 
 
-class ExportError(Exception):
-    """The export could not be completed (bad configuration or the API refused the request)."""
-
-
-def login(cfg: Section, client: httpx.Client) -> str:
-    """Sign in to Supabase with the configured user and return the access token."""
-    if not (cfg.supabase.anon_key and cfg.supabase.username and cfg.supabase.password):
-        raise ExportError("Faltan SUPABASE_ANON_KEY, SUPABASE_USERNAME o SUPABASE_PASSWORD en el entorno")
-    response = client.post(
-        f"{cfg.supabase.url.rstrip('/')}/auth/v1/token",
-        params={"grant_type": "password"},
-        headers={"apikey": cfg.supabase.anon_key},
-        json={"email": cfg.supabase.username, "password": cfg.supabase.password},
-    )
-    if response.status_code != 200:
-        raise ExportError(f"No se pudo iniciar sesión en Supabase (HTTP {response.status_code})")
-    return response.json()["access_token"]
-
-
 def fetch_pending(cfg: Section, client: httpx.Client, token: str) -> list[dict]:
     """Return every memo still pending export, oldest first."""
-    base = cfg.memo_export.api_url.rstrip("/")
-    page_size = cfg.api.max_page_size
-    memos: list[dict] = []
-    page = 1
-    while True:
-        response = client.get(
-            f"{base}/api/voice-memos",
-            params={"export_status": "pendiente", "page": page, "page_size": page_size},
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        if response.status_code != 200:
-            raise ExportError(f"La API rechazó la lectura de notas (HTTP {response.status_code})")
-        body = response.json()
-        memos.extend(body["items"])
-        if not body["items"] or len(memos) >= body["total"]:
-            break
-        page += 1
+    memos = fetch_all_pages(
+        cfg, client, f"{cfg.memo_export.api_url.rstrip('/')}/api/voice-memos", token,
+        {"export_status": "pendiente"}, cfg.api.max_page_size, "notas",
+    )
     return sorted(memos, key=lambda memo: memo["recorded_at"])
 
 
 def pull(cfg: Section = default_settings, today: date | None = None) -> Path | None:
     """Write the pending memos to `<output_dir>/<date>.json` and return its path (None if there are none)."""
     with httpx.Client(timeout=cfg.memo_export.timeout_seconds) as client:
-        token = login(cfg, client)
+        token = supabase_login(cfg, client)
         memos = fetch_pending(cfg, client, token)
     if not memos:
         logger.info("No hay notas de voz pendientes")
@@ -92,8 +61,9 @@ def ack(path: Path, cfg: Section = default_settings) -> int:
     """Mark the memos of an exported file as exported in the API and move the file to `done/`."""
     ids = [memo["id"] for memo in json.loads(path.read_text(encoding="utf-8"))["memos"]]
     with httpx.Client(timeout=cfg.memo_export.timeout_seconds) as client:
-        token = login(cfg, client)
-        response = client.post(
+        token = supabase_login(cfg, client)
+        response = request_with_retry(
+            cfg, client, "POST",
             f"{cfg.memo_export.api_url.rstrip('/')}/api/voice-memos/mark-exported",
             headers={"Authorization": f"Bearer {token}"},
             json={"ids": ids},

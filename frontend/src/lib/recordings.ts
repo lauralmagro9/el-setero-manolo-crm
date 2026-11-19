@@ -1,6 +1,6 @@
 import { api } from './api'
 import type { PendingRecording } from './pendingRecordings'
-import type { Interaction, VoiceMemo } from './types'
+import type { Article, Interaction, VoiceMemo } from './types'
 
 /** The recording as a file the API accepts (the extension tells Groq the format). */
 function audioForm(rec: PendingRecording): FormData {
@@ -26,4 +26,9 @@ export async function uploadVoiceNote(rec: PendingRecording): Promise<Interactio
 /** Send one recording as a personal voice memo, kept apart from the CRM. */
 export async function uploadVoiceMemo(rec: PendingRecording): Promise<VoiceMemo> {
   return api<VoiceMemo>('/voice-memos', { method: 'POST', body: audioForm(rec) })
+}
+
+/** Send one recording as the next audio of a blog article (the API transcribes it; the audio is never stored). */
+export async function uploadArticleRecording(rec: PendingRecording): Promise<Article> {
+  return api<Article>(`/articles/${rec.articleId}/recordings`, { method: 'POST', body: audioForm(rec) })
 }

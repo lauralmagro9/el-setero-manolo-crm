@@ -1,14 +1,17 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, Mic, Pause, Play, RotateCcw, Square, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import DeleteButton from '@/components/DeleteButton'
-import { Badge, Button, Card, EmptyState, ErrorMessage, PageHeader, Spinner } from '@/components/ui'
+import MemoCard from '@/components/MemoCard'
+import Pagination from '@/components/Pagination'
+import SectionTabs from '@/components/SectionTabs'
+import { Button, Card, EmptyState, ErrorMessage, PageHeader, Spinner } from '@/components/ui'
 import { ApiError } from '@/lib/api'
 import { useVoiceMemos } from '@/lib/hooks'
 import { addPending, listPending, removePending, type PendingRecording } from '@/lib/pendingRecordings'
 import { uploadVoiceMemo } from '@/lib/recordings'
 import { useRecorder } from '@/lib/useRecorder'
-import { formatClock, formatDateTime } from '@/lib/utils'
+import { NOTES_TABS } from '@/lib/sections'
+import { formatClock, todayInput } from '@/lib/utils'
 
 /** Audio player for a Blob; the object URL is created once and released on unmount. */
 function BlobAudio({ blob }: { blob: Blob }) {
@@ -23,7 +26,8 @@ function BlobAudio({ blob }: { blob: Blob }) {
  */
 export default function NotesPage() {
   const queryClient = useQueryClient()
-  const memos = useVoiceMemos()
+  const [page, setPage] = useState(1)
+  const memos = useVoiceMemos({ recorded_from: todayInput(), page })
   const [uploading, setUploading] = useState(false)
   const [saved, setSaved] = useState(false)
   const [pending, setPending] = useState<PendingRecording[]>([])
@@ -79,6 +83,7 @@ export default function NotesPage() {
   return (
     <>
       <PageHeader title="Notas de voz" />
+      <SectionTabs tabs={NOTES_TABS} />
       <div className="mx-auto flex max-w-xl flex-col gap-4">
         {saved && (
           <Card className="flex items-start gap-3 border-primary">
@@ -109,7 +114,7 @@ export default function NotesPage() {
             </div>
           )}
           {phase === 'recording' && <p className="flex items-center gap-2 text-sm text-danger"><span className="size-2.5 animate-pulse rounded-full bg-danger" /> Grabando…</p>}
-          {phase === 'idle' && <p className="text-center text-sm text-muted">Pulsa para grabar una idea. No se guarda en el CRM.</p>}
+          {phase === 'idle' && <p className="text-center text-sm text-muted">Pulsa para grabar una idea.</p>}
 
           {phase === 'review' && audioUrl && (
             <div className="flex w-full flex-col gap-4">
@@ -145,29 +150,14 @@ export default function NotesPage() {
         )}
 
         <section>
-          <h2 className="mb-2 font-semibold">Últimas notas</h2>
+          <h2 className="mb-2 font-semibold">Notas de hoy</h2>
           <ErrorMessage error={memos.error} />
-          {memos.isLoading ? <Spinner /> : memos.data?.items.length === 0 ? <EmptyState>Todavía no has grabado ninguna nota.</EmptyState> : (
+          {memos.isLoading ? <Spinner /> : memos.data?.items.length === 0 ? <EmptyState>Hoy todavía no has grabado ninguna nota.</EmptyState> : (
             <div className="flex flex-col gap-3">
-              {memos.data?.items.map((m) => (
-                <Card key={m.id} className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between gap-2 text-xs text-muted">
-                    <span>{formatDateTime(m.recorded_at)}</span>
-                    <Badge tone={m.export_status === 'pendiente' ? 'yellow' : 'green'}>
-                      {m.export_status === 'pendiente' ? 'Pendiente de procesar' : 'Enviada al panel'}
-                    </Badge>
-                  </div>
-                  <p className="whitespace-pre-wrap text-sm">{m.transcript}</p>
-                  {m.export_status === 'pendiente' && (
-                    <div className="self-end">
-                      <DeleteButton iconOnly path={`/voice-memos/${m.id}`} label="Borrar nota"
-                        confirmText="¿Borrar esta nota? No llegará al panel de notas." />
-                    </div>
-                  )}
-                </Card>
-              ))}
+              {memos.data?.items.map((m) => <MemoCard key={m.id} memo={m} />)}
             </div>
           )}
+          <Pagination data={memos.data} page={page} onChange={setPage} />
         </section>
       </div>
     </>

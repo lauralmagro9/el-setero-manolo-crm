@@ -195,3 +195,11 @@ class MemoExportStatus(StrEnum):
 
     PENDING = "pendiente"
     EXPORTED = "exportada"
+
+
+class ArticleStatus(StrEnum):
+    """Where a blog article is: being recorded, ready for the daily task, or already sent to WordPress."""
+
+    DRAFT = "borrador"
+    FINISHED = "terminado"
+    PUBLISHED = "publicado"

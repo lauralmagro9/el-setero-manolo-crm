@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils'
 const APPS: { to?: string; title: string; description: string; icon: LucideIcon }[] = [
   { to: '/crm', title: 'CRM', description: 'Empresas, pedidos, facturas y notas de clientes.', icon: Users },
   { to: '/notas', title: 'Notas', description: 'Graba ideas con la voz; cada día se pulen y se ordenan.', icon: NotebookPen },
-  { title: 'Publicador', description: 'Artículos del blog. Próximamente.', icon: Newspaper },
+  { to: '/blog', title: 'Blog', description: 'Graba un artículo del blog; se redacta y llega a WordPress para revisarlo.', icon: Newspaper },
 ]
 
 /** Entry screen: one card per app (CRM, voice notes, article publisher). */

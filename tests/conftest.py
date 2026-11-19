@@ -14,6 +14,7 @@ from el_setero_manolo_app.crm.services import transcription
 from el_setero_manolo_app.crm.views import create_views, drop_views
 
 from tests.utils.auth import generate_key, make_token
+from tests.utils.blog_api import WP_BASE
 from tests.utils.database import drop_all_tables, ensure_database
 from tests.utils.llm import ScriptedLLM
 
@@ -188,6 +189,18 @@ def groq_key(monkeypatch):
 
 
 @pytest.fixture
+def no_retry_wait(monkeypatch):
+    """Retry without waiting between attempts (3 attempts), recording the waits in the returned list."""
+    from el_setero_manolo_app import utils
+
+    waits: list[float] = []
+    monkeypatch.setattr(utils.time, "sleep", waits.append)
+    monkeypatch.setitem(settings.http_retry.as_dict(), "attempts", 3)
+    monkeypatch.setitem(settings.http_retry.as_dict(), "wait_seconds", 5)
+    return waits
+
+
+@pytest.fixture
 def memo_env(monkeypatch, tmp_path):
     """Configure the memo export credentials and send its files to a temporary folder (returned)."""
     monkeypatch.setitem(settings.supabase.as_dict(), "anon_key", "anon")
@@ -195,3 +208,16 @@ def memo_env(monkeypatch, tmp_path):
     monkeypatch.setitem(settings.supabase.as_dict(), "password", "secret")
     monkeypatch.setitem(settings.memo_export.as_dict(), "output_dir", str(tmp_path / "inbox"))
     return tmp_path / "inbox"
+
+
+@pytest.fixture
+def article_env(monkeypatch, tmp_path):
+    """Configure the article export and WordPress credentials and send the files to a temporary folder (returned)."""
+    monkeypatch.setitem(settings.supabase.as_dict(), "anon_key", "anon")
+    monkeypatch.setitem(settings.supabase.as_dict(), "username", "laura@example.com")
+    monkeypatch.setitem(settings.supabase.as_dict(), "password", "secret")
+    monkeypatch.setitem(settings.article_export.as_dict(), "output_dir", str(tmp_path / "articles"))
+    monkeypatch.setitem(settings.wordpress.as_dict(), "api_url", WP_BASE)
+    monkeypatch.setitem(settings.wordpress.as_dict(), "user", "user")
+    monkeypatch.setitem(settings.wordpress.as_dict(), "password", "pass")
+    return tmp_path / "articles"

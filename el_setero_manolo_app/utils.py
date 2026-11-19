@@ -1,12 +1,19 @@
 """Helpers shared by several modules."""
 
+import logging
+import time
 import uuid
 from collections.abc import Iterable
 from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
 
+import httpx
 from sqlalchemy import Enum, Select, Uuid, func, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
+
+from .config import Section
+
+logger = logging.getLogger(__name__)
 
 
 def enum_column(cls: type[StrEnum]) -> Enum:
@@ -78,3 +85,67 @@ def format_quantity(value: Decimal) -> str:
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text.replace(".", ",")
+
+
+class ExportError(Exception):
+    """A daily-task script could not finish (bad configuration or the API refused the request)."""
+
+
+def request_with_retry(cfg: Section, client: httpx.Client, method: str, url: str, **kwargs) -> httpx.Response:
+    """Send a request, retrying when the server does not answer in time (timeout or connection error).
+
+    The API runs on a free hosting plan that goes to sleep and takes a while to wake up, so the first
+    request often times out. Attempts and wait come from `[http_retry]` in settings.toml; the wait
+    grows with every attempt. HTTP error statuses are returned as they are, never retried.
+    """
+    attempts = cfg.http_retry.attempts
+    for attempt in range(1, attempts + 1):
+        try:
+            return client.request(method, url, **kwargs)
+        except (httpx.TimeoutException, httpx.ConnectError) as exc:
+            if attempt == attempts:
+                raise
+            wait = cfg.http_retry.wait_seconds * attempt
+            logger.warning(
+                "Sin respuesta de %s (%s); reintento %d/%d en %ds", url, exc or type(exc).__name__, attempt, attempts - 1, wait
+            )
+            time.sleep(wait)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def supabase_login(cfg: Section, client: httpx.Client) -> str:
+    """Sign in to Supabase with the configured user and return the access token."""
+    if not (cfg.supabase.anon_key and cfg.supabase.username and cfg.supabase.password):
+        raise ExportError("Faltan SUPABASE_ANON_KEY, SUPABASE_USERNAME o SUPABASE_PASSWORD en el entorno")
+    response = request_with_retry(
+        cfg, client, "POST",
+        f"{cfg.supabase.url.rstrip('/')}/auth/v1/token",
+        params={"grant_type": "password"},
+        headers={"apikey": cfg.supabase.anon_key},
+        json={"email": cfg.supabase.username, "password": cfg.supabase.password},
+    )
+    if response.status_code != 200:
+        raise ExportError(f"No se pudo iniciar sesión en Supabase (HTTP {response.status_code})")
+    return response.json()["access_token"]
+
+
+def fetch_all_pages(
+    cfg: Section, client: httpx.Client, url: str, token: str, params: dict, page_size: int, what: str
+) -> list[dict]:
+    """Read every page of a paginated API listing (`{items, total}`) and return all the items.
+
+    `what` names the listing in the error message when the API refuses the request.
+    """
+    items: list[dict] = []
+    page = 1
+    while True:
+        response = request_with_retry(
+            cfg, client, "GET", url, params={**params, "page": page, "page_size": page_size}, headers={"Authorization": f"Bearer {token}"}
+        )
+        if response.status_code != 200:
+            raise ExportError(f"La API rechazó la lectura de {what} (HTTP {response.status_code})")
+        body = response.json()
+        items.extend(body["items"])
+        if not body["items"] or len(items) >= body["total"]:
+            return items
+        page += 1

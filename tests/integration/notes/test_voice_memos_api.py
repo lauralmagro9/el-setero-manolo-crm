@@ -115,6 +115,28 @@ class TestListAndExport:
         assert client.post("/api/voice-memos/mark-exported", json={"ids": []}).status_code == 422
 
 
+class TestListByDay:
+    """Tests for the recorded_from / recorded_before filters (today's and older notes)."""
+
+    def test_0_today_and_older_never_overlap(self, client, fake_transcription):
+        """A note recorded now is in "from today" and not in "before today"."""
+        from datetime import date
+
+        upload(client)
+        today = date.today()
+        assert client.get("/api/voice-memos", params={"recorded_from": today}).json()["total"] == 1
+        assert client.get("/api/voice-memos", params={"recorded_before": today}).json()["total"] == 0
+
+    def test_1_older_notes_are_found_the_next_day(self, client, fake_transcription):
+        """Looking from tomorrow, today's note is an older one."""
+        from datetime import date, timedelta
+
+        upload(client)
+        tomorrow = date.today() + timedelta(days=1)
+        assert client.get("/api/voice-memos", params={"recorded_before": tomorrow}).json()["total"] == 1
+        assert client.get("/api/voice-memos", params={"recorded_from": tomorrow}).json()["total"] == 0
+
+
 class TestDeleteVoiceMemo:
     """Tests for DELETE /api/voice-memos/{id}."""
 

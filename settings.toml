@@ -100,12 +100,50 @@ anon_key = ""
 username = ""
 password = ""
 
+[http_retry]
+# The API runs on a free hosting plan that sleeps when idle, so the first request can time out while it wakes up
+attempts = 4
+# Seconds to wait before the 2nd attempt; it is multiplied by the attempt number on each retry
+wait_seconds = 20
+
 [memo_export]
 # Base URL of the API the daily task pulls the pending voice memos from
 api_url = "http://127.0.0.1:8000"
 # Folder (relative to the project root) where `pull` writes its JSON files; `ack` moves them to done/
 output_dir = "memos-inbox"
 timeout_seconds = 30
+
+[articles]
+# Featured photo attached to an article from the app (gallery or camera)
+image_max_size_mb = 8
+image_allowed_mime_types = ["image/jpeg", "image/png", "image/webp", "image/gif"]
+# File name used when the browser does not send one, per MIME type
+image_file_extensions = { "image/jpeg" = "jpg", "image/png" = "png", "image/webp" = "webp", "image/gif" = "gif" }
+
+[article_export]
+# Base URL of the API the daily task pulls the finished articles from and reports back to
+api_url = "http://127.0.0.1:8000"
+# Folder (relative to the project root) where `pull` writes its JSON files; `publish` moves them to done/
+output_dir = "articles-inbox"
+timeout_seconds = 60
+# Below this many words of transcript an article counts as short: the task looks for a published post to merge it
+# into and asks the owner before doing it
+min_words = 300
+
+[wordpress]
+# REST API of the blog. User and password (an Application Password) are secrets: set WORDPRESS_USER and
+# WORDPRESS_PASSWORD in el_setero_manolo_app/blog/.env.articles
+api_url = "https://elseteromanolo.com/wp-json/wp/v2/"
+user = ""
+password = ""
+timeout_seconds = 30
+# The article is left for review: "pending" (pending review) or "draft"
+post_status = "pending"
+# Published posts offered to Claude as internal links
+max_related_posts = 100
+posts_per_page = 100
+# Custom field where the SEO plugin (Yoast) keeps the meta description
+metadescription_meta_key = "_yoast_wpseo_metadesc"
 
 [api]
 title = "El Setero Manolo CRM"

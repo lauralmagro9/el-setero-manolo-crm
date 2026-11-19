@@ -1,7 +1,7 @@
 """Business logic of voice memos: personal notes kept outside the CRM (schema `workspace`)."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime, time
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -28,12 +28,26 @@ def create_voice_memo(
 
 
 def list_voice_memos(
-    session: Session, *, export_status: e.MemoExportStatus | None, page: int, page_size: int
+    session: Session,
+    *,
+    export_status: e.MemoExportStatus | None,
+    page: int,
+    page_size: int,
+    recorded_from: date | None = None,
+    recorded_before: date | None = None,
 ) -> tuple[list[m.VoiceMemo], int]:
-    """Return one page of memos, newest first, optionally only those with the given export status."""
+    """Return one page of memos, newest first.
+
+    Optional filters: export status, recorded from a day on (included) and recorded before a day
+    (excluded), so "today" and "older" never overlap.
+    """
     query = select(m.VoiceMemo).order_by(m.VoiceMemo.recorded_at.desc())
     if export_status is not None:
         query = query.where(m.VoiceMemo.export_status == export_status)
+    if recorded_from is not None:
+        query = query.where(m.VoiceMemo.recorded_at >= datetime.combine(recorded_from, time.min))
+    if recorded_before is not None:
+        query = query.where(m.VoiceMemo.recorded_at < datetime.combine(recorded_before, time.min))
     return paginate(session, query, page, page_size)
 
 

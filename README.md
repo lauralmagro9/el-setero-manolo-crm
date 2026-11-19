@@ -95,13 +95,30 @@ Only the backend may read or write data. The frontend uses Supabase just to log 
 
 ## Voice memos (notes outside the CRM)
 
-The app opens on an entry screen (`/`) with three doors: CRM (`/crm/*`), Notes (`/notas`) and the article publisher (coming soon). A voice memo is **not** a CRM interaction: it is transcribed on upload and kept in its own table, `workspace.voice_memo` (schema `[workspace] schema`; everything outside the CRM goes in this schema, closed to the Supabase API roles by `secure_workspace_schema`).
+The app opens on an entry screen (`/`) with three doors: CRM (`/crm/*`), Notes (`/notas`) and the blog (`/blog`, see below). A voice memo is **not** a CRM interaction: it is transcribed on upload and kept in its own table, `workspace.voice_memo` (schema `[workspace] schema`; everything outside the CRM goes in this schema, closed to the Supabase API roles by `secure_workspace_schema`).
 
 Daily processing, without giving Claude access to the database (scheduled task `notas-de-voz-diarias`, 08:30):
 
 1. `python -m el_setero_manolo_app.notas.export_memos pull` logs in to Supabase as `SUPABASE_USERNAME` / `SUPABASE_PASSWORD` (with `SUPABASE_ANON_KEY`), reads the pending memos through the API (`[memo_export] api_url`) and writes `memos-inbox/YYYY-MM-DD.json`.
 2. Claude reads that file, polishes each memo (title, tidy text, key ideas) and writes the notes into the `notes` collection of the dashboard artifact.
 3. `python -m el_setero_manolo_app.notas.export_memos ack <file>` marks the memos as exported and moves the file to `memos-inbox/done/`. If publishing fails, nothing is acknowledged and the memos are picked up again next day.
+
+## Blog articles (publisher)
+
+The owner records a blog article in the app (`/blog` opens straight on the recording screen; **Borradores** and **Publicados** are separate pages, the latter a table filterable by date and text; the old `/publicador` URL redirects there): one or several audios, each transcribed with Groq when it is added (the audio is never kept), plus an optional photo chosen from the gallery or taken with the camera, before or after recording. When he presses **Terminar** the article becomes `terminado`; a draft can also be reopened. Tables `workspace.article` and `workspace.article_recording`; the photo is kept in the database only until the article reaches WordPress.
+
+Daily processing (scheduled task `articulos-blog-diarios`), again without giving Claude any credentials:
+
+1. `python -m el_setero_manolo_app.blog.export_articles --env-file el_setero_manolo_app/blog/.env.articles pull` writes `articles-inbox/YYYY-MM-DD.json`: the transcripts of every finished article, the blog's categories and its published posts (for internal links).
+2. Claude reads that file and `el_setero_manolo_app/blog/ARTICLE_STYLE.md` (the author's-voice rules from the old ArticleGenerator) and writes `articles-inbox/YYYY-MM-DD.out.json` with `id`, `title`, `content` (HTML), `metadescription` and `category` per article.
+3. `python -m el_setero_manolo_app.blog.export_articles --env-file el_setero_manolo_app/blog/.env.articles publish articles-inbox/YYYY-MM-DD.json` uploads the photo, creates the post in WordPress as **pending review** (`[wordpress] post_status`) and marks the article `publicado` in the API. An article that fails stays `terminado` and is retried the next day (a post that was created but could not be reported is remembered in `articles-inbox/posted.json`, so it is never created twice).
+
+Short articles are merged rather than published thin. When an article has little content (under `[article_export] min_words` words of transcript, or only one loose fact), Claude looks for a published post on the same subject (`export_articles fetch-post <post id>` writes its full text to `articles-inbox/posts/`). If one fits, it writes the merged text to `articles-inbox/merges/<article id>.json`, lists the article under `held` in the `.out.json` and does not publish it. `publish` records it in `articles-inbox/held.json` and later pulls skip it. The owner approves or rejects the proposal in the task's run session:
+
+- approved: `export_articles merge <article id>` rewrites the published post in place (it stays published and keeps its URL; the old text stays under WordPress Revisions) and marks the article `publicado` with that post's id and link. If the article has a photo, `merge` uploads it and puts it as an image block where Claude wrote `<!-- foto-nueva -->` (at the end when the mark is missing), with the `photo_alt` description; the post's featured image is not changed;
+- rejected: `export_articles release <article id>` hands the article to the next pull flagged `standalone`, and it is published on its own.
+
+Production credentials (Supabase login, `ARTICLE_EXPORT_API_URL`, `WORDPRESS_USER` / `WORDPRESS_PASSWORD`, an Application Password) go in `el_setero_manolo_app/blog/.env.articles` (copy `.env.articles.example`; git-ignored). It replaces the old `ArticleGenerator` (Google Drive + Gemini + Google Docs), which is no longer needed.
 
 ### Test credentials vs. production
 

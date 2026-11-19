@@ -1,4 +1,4 @@
-"""Tests for el_setero_manolo_app.notas.export_memos (the API and Supabase are simulated)."""
+"""Tests for el_setero_manolo_app.crm.export_memos (the API and Supabase are simulated)."""
 
 import json
 from datetime import date

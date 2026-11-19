@@ -35,3 +35,24 @@ def transcribe_upload(audio: UploadFile) -> str:
     if not text:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "No se detectó voz en el audio")
     return text
+
+
+def read_image_upload(image: UploadFile) -> tuple[bytes, str, str]:
+    """Validate an uploaded photo and return (bytes, MIME type, file name).
+
+    The limits come from `[articles]` in settings.toml. Raises HTTPException: 415 (format),
+    413 (too large) and 422 (empty).
+    """
+    cfg = settings.articles
+    mime_type = normalize_mime_type(image.content_type)
+    if mime_type not in cfg.image_allowed_mime_types:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"Formato de imagen no admitido: {mime_type or '?'}")
+    max_bytes = int(cfg.image_max_size_mb * 1024 * 1024)
+    data = image.file.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"La imagen supera {cfg.image_max_size_mb} MB")
+    if not data:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "La imagen está vacía")
+    extension = cfg.image_file_extensions.as_dict().get(mime_type, "jpg")
+    filename = (image.filename or "").strip() or f"foto.{extension}"
+    return data, mime_type, filename[:200]

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from el_setero_manolo_app import models as m
 from el_setero_manolo_app.crm.services.agents import order_agent, runner
 
-from tests.integration.test_voice_notes_api import AUDIO, upload
+from tests.integration.crm.test_voice_notes_api import AUDIO, upload
 from tests.utils.factories import make_company, make_contact, make_lot, make_product, make_voice_note
 from tests.utils.llm import extraction
 

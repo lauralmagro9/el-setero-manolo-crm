@@ -63,6 +63,9 @@ DELETE_RULES: dict[type, list[tuple[type, str, str, str]]] = {
         (m.InvoiceItem, "invoice_id", CASCADE, "líneas"),
         (m.Payment, "invoice_id", CASCADE, "cobros"),
     ],
+    m.Article: [
+        (m.ArticleRecording, "article_id", CASCADE, "grabaciones"),
+    ],
 }
 
 LABELS = {
@@ -70,7 +73,7 @@ LABELS = {
     m.Lot: "Lote", m.LotAdjustment: "Ajuste de lote", m.Order: "Pedido", m.OrderItem: "Línea de pedido",
     m.LotAllocation: "Reserva", m.Invoice: "Factura", m.InvoiceItem: "Línea de factura",
     m.Payment: "Cobro", m.AgentExecution: "Ejecución de agente", m.OrderDraft: "Borrador de pedido",
-    m.VoiceMemo: "Nota de voz",
+    m.VoiceMemo: "Nota de voz", m.Article: "Artículo", m.ArticleRecording: "Grabación",
 }
 
 

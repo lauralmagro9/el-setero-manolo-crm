@@ -17,11 +17,14 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
     UniqueConstraint,
     event,
+    false,
     text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, with_loader_criteria
@@ -194,6 +197,63 @@ class VoiceMemo(Base):
     def __str__(self) -> str:
         """Readable name shown in the interface."""
         return f"{self.recorded_at:%Y-%m-%d %H:%M} · {self.transcript[:40]}"
+
+
+class Article(Base):
+    """A blog article being recorded: one or more transcribed recordings and an optional photo.
+
+    Once finished, the daily task pulls it, Claude writes the article and a script sends it to
+    WordPress as a draft pending review; the article is then marked as published.
+    """
+
+    __tablename__ = "article"
+    __table_args__ = {"schema": settings.workspace.schema}
+
+    id: Mapped[uuid.UUID] = pk_column()
+    status: Mapped[e.ArticleStatus] = mapped_column(
+        enum_column(e.ArticleStatus), default=e.ArticleStatus.DRAFT, index=True
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime)
+    wp_post_id: Mapped[int | None] = mapped_column(Integer)
+    wp_post_link: Mapped[str | None] = mapped_column(String(500))
+    # True when the article was merged into a post that already existed instead of getting its own
+    merged: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Featured photo: kept in the database only until the article reaches WordPress
+    image_data: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    image_mime_type: Mapped[str | None] = mapped_column(String(100))
+    image_filename: Mapped[str | None] = mapped_column(String(200))
+    recordings: Mapped[list["ArticleRecording"]] = relationship(
+        order_by="ArticleRecording.position", lazy="selectin", viewonly=True
+    )
+
+    @property
+    def has_image(self) -> bool:
+        """Whether a photo is attached (without loading its bytes)."""
+        return self.image_mime_type is not None
+
+    def __str__(self) -> str:
+        """Readable name shown in the interface."""
+        return f"{self.created_at:%Y-%m-%d %H:%M} · {self.status}"
+
+
+class ArticleRecording(Base):
+    """One transcribed recording of an article; the audio itself is never kept."""
+
+    __tablename__ = "article_recording"
+    __table_args__ = {"schema": settings.workspace.schema}
+
+    id: Mapped[uuid.UUID] = pk_column()
+    article_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(f"{settings.workspace.schema}.article.id"), index=True
+    )
+    position: Mapped[int] = mapped_column(Integer)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime)
+    transcript: Mapped[str] = mapped_column(Text)
+
+    def __str__(self) -> str:
+        """Readable name shown in the interface."""
+        return f"{self.position}. {self.transcript[:40]}"
 
 
 # ------------------------------------------------------------------ Productos y stock

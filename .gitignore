@@ -9,3 +9,7 @@ __pycache__/
 # Files the daily voice-memo task pulls (transcripts are private)
 memos-inbox/
 el_setero_manolo_app/notas/.env.memos
+
+# Files the daily blog task pulls and writes (transcripts are private) and its production credentials
+articles-inbox/
+el_setero_manolo_app/blog/.env.articles

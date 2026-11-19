@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useEffect, useState } from 'react'
 import { api, apiBlob, qs } from './api'
 import type {
-  Alert, Company, CompanyDetail, Contact, CustomerStatus, Dashboard, Interaction, Invoice,
+  Alert, Article, ArticleStatus, Company, CompanyDetail, Contact, CustomerStatus, Dashboard, Interaction, Invoice,
   InvoiceConfig, InvoicePayload, InvoiceTotals, Order, OrderAgentRun, OrderDraft, Page, PreviewLinePayload, Product, VoiceMemo,
 } from './types'
 
@@ -60,9 +60,60 @@ export function useInteractions(filters: InteractionFilters) {
   })
 }
 
-/** The latest personal voice memos (outside the CRM), newest first. */
-export function useVoiceMemos() {
-  return useQuery({ queryKey: ['voice-memos'], queryFn: () => api<Page<VoiceMemo>>('/voice-memos?page_size=50') })
+export interface VoiceMemoFilters {
+  /** First day included (YYYY-MM-DD). */
+  recorded_from?: string
+  /** First day excluded (YYYY-MM-DD). */
+  recorded_before?: string
+  page?: number
+}
+
+/** Personal voice memos (outside the CRM), newest first, optionally limited to some days. */
+export function useVoiceMemos(filters: VoiceMemoFilters = {}) {
+  return useQuery({
+    queryKey: ['voice-memos', filters],
+    queryFn: () => api<Page<VoiceMemo>>(`/voice-memos${qs({ page_size: 25, ...filters })}`),
+    placeholderData: keepPreviousData,
+  })
+}
+
+export interface ArticleFilters {
+  /** Only these statuses; every status when empty. */
+  statuses?: ArticleStatus[]
+  /** Publication date range, both days included (YYYY-MM-DD). */
+  published_from?: string
+  published_to?: string
+  /** Text found in any recording. */
+  search?: string
+  page?: number
+}
+
+/** Blog articles, newest first, with the filters of the Borradores and Publicados screens. */
+export function useArticles(filters: ArticleFilters = {}) {
+  const { statuses = [], ...rest } = filters
+  return useQuery({
+    queryKey: ['articles', filters],
+    queryFn: () => {
+      const params = new URLSearchParams(qs({ page_size: 25, ...rest }).slice(1))
+      statuses.forEach((s) => params.append('article_status', s))
+      return api<Page<Article>>(`/articles?${params.toString()}`)
+    },
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** One blog article with its recordings. */
+export function useArticle(id: string | undefined) {
+  return useQuery({ queryKey: ['articles', id], queryFn: () => api<Article>(`/articles/${id}`), enabled: !!id })
+}
+
+/** The featured photo of an article as a Blob (null when it has none). */
+export function useArticlePhoto(article: Article | undefined) {
+  return useQuery({
+    queryKey: ['article-photo', article?.id, article?.image_filename],
+    queryFn: () => apiBlob(`/articles/${article?.id}/image`),
+    enabled: !!article?.has_image,
+  })
 }
 
 /** Small helper: a mutation that refreshes every cached listing afterwards. */

@@ -91,6 +91,31 @@ export interface VoiceMemo {
   created_by: string | null
 }
 
+export type ArticleStatus = 'borrador' | 'terminado' | 'publicado'
+
+/** One transcribed recording of a blog article. */
+export interface ArticleRecording {
+  id: string
+  position: number
+  recorded_at: string
+  transcript: string
+}
+
+/** A blog article: recordings and a photo while drafting, then the WordPress post it became. */
+export interface Article {
+  id: string
+  status: ArticleStatus
+  created_at: string
+  finished_at: string | null
+  published_at: string | null
+  wp_post_id: number | null
+  wp_post_link: string | null
+  merged: boolean
+  has_image: boolean
+  image_filename: string | null
+  recordings: ArticleRecording[]
+}
+
 export interface LotAlert {
   lot_id: string
   product_name: string

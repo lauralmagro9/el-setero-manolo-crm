@@ -272,6 +272,42 @@ class VoiceMemoMarkExported(BaseModel):
     ids: list[uuid.UUID] = Field(min_length=1)
 
 
+# --------------------------------------------------------------------- Blog articles
+
+
+class ArticleRecordingOut(ORMModel):
+    """One transcribed recording of an article."""
+
+    id: uuid.UUID
+    position: int
+    recorded_at: datetime
+    transcript: str
+
+
+class ArticleOut(ORMModel):
+    """A blog article as returned by the API (the photo is fetched apart, never inlined)."""
+
+    id: uuid.UUID
+    status: e.ArticleStatus
+    created_at: datetime
+    finished_at: datetime | None
+    published_at: datetime | None
+    wp_post_id: int | None
+    wp_post_link: str | None
+    merged: bool
+    has_image: bool
+    image_filename: str | None
+    recordings: list[ArticleRecordingOut]
+
+
+class ArticleMarkPublished(BaseModel):
+    """What WordPress answered once the article was sent as a draft."""
+
+    wp_post_id: int
+    wp_post_link: str = Field(min_length=1, max_length=500)
+    merged: bool = False
+
+
 # --------------------------------------------------------------------- Dashboard
 
 

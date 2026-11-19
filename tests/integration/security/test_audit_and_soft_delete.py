@@ -8,6 +8,7 @@ from sqlalchemy import select, text
 
 from el_setero_manolo_app import models as m
 from el_setero_manolo_app.audit import reset_actor, set_actor
+from el_setero_manolo_app.config import settings
 from el_setero_manolo_app.crm.services import deletion
 from el_setero_manolo_app.crm.services.errors import NotFoundError
 
@@ -37,13 +38,15 @@ class TestAuditColumns:
         """created_at, modified_at and created_by exist and are NOT NULL in every table (future ones too)."""
         with engine.connect() as conn:
             rows = conn.execute(text(
-                "SELECT table_name, column_name, is_nullable FROM information_schema.columns "
-                "WHERE table_schema = 'public' AND column_name = ANY(:names)"),
-                {"names": list(AUDIT) + ["deleted_at", "deleted_by"]},
+                "SELECT table_schema, table_name, column_name, is_nullable FROM information_schema.columns "
+                "WHERE table_schema IN ('public', :workspace) AND column_name = ANY(:names)"),
+                {"names": list(AUDIT) + ["deleted_at", "deleted_by"], "workspace": settings.workspace.schema},
             ).all()
         by_table = {}
-        for table, column, nullable in rows:
-            by_table.setdefault(table, {})[column] = nullable
+        for schema, table, column, nullable in rows:
+            # Same key as m.Base.metadata.tables: "schema.table" outside the public schema
+            key = table if schema == "public" else f"{schema}.{table}"
+            by_table.setdefault(key, {})[column] = nullable
         for table in m.Base.metadata.tables:
             assert set(by_table[table]) == set(AUDIT) | {"deleted_at", "deleted_by"}, table
             assert all(by_table[table][c] == "NO" for c in AUDIT), table

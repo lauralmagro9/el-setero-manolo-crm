@@ -4,16 +4,21 @@ import PortalLayout from './components/PortalLayout'
 import { Spinner } from './components/ui'
 import { useAuth } from './lib/auth'
 import AlertsPage from './pages/Alerts'
+import ArticleEditorPage from './pages/ArticleEditor'
 import CompanyDetailPage from './pages/CompanyDetail'
 import CompaniesPage from './pages/Companies'
 import ContactsPage from './pages/Contacts'
 import DashboardPage from './pages/Dashboard'
+import DraftArticlesPage from './pages/DraftArticles'
 import HomePage from './pages/Home'
 import InteractionsPage from './pages/Interactions'
 import InvoicesPage from './pages/Invoices'
 import NewInvoicePage from './pages/NewInvoice'
 import LoginPage from './pages/Login'
+import NewArticlePage from './pages/NewArticle'
 import NotesPage from './pages/Notes'
+import OldNotesPage from './pages/OldNotes'
+import PublishedArticlesPage from './pages/PublishedArticles'
 import OrdersPage from './pages/Orders'
 import PipelinePage from './pages/Pipeline'
 import ProductsPage from './pages/Products'
@@ -28,6 +33,12 @@ export default function App() {
       <Route element={<PortalLayout />}>
         <Route index element={<HomePage />} />
         <Route path="notas" element={<NotesPage />} />
+        <Route path="notas/antiguas" element={<OldNotesPage />} />
+        <Route path="blog" element={<NewArticlePage />} />
+        <Route path="blog/borradores" element={<DraftArticlesPage />} />
+        <Route path="blog/publicados" element={<PublishedArticlesPage />} />
+        <Route path="blog/:id" element={<ArticleEditorPage />} />
+        <Route path="publicador/*" element={<Navigate to="/blog" replace />} />
       </Route>
       <Route path="crm" element={<Layout />}>
         <Route index element={<DashboardPage />} />
