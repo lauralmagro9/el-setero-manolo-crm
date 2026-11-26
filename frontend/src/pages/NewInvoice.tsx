@@ -126,7 +126,10 @@ export default function NewInvoicePage() {
   // Live amounts from the server, for the lines that already have a valid quantity and price
   const valid = lines.map((l, index) => ({ index, quantity: String(num(l.quantity || '')), unit_price: String(num(l.unit_price || '')) }))
     .filter((l) => positive(lines[l.index].quantity) && nonNegative(lines[l.index].unit_price))
-  const live = useInvoiceTotals(valid.map(({ quantity, unit_price }) => ({ quantity, unit_price })))
+  const live = useInvoiceTotals(valid.map(({ quantity, unit_price }) => ({ quantity, unit_price })), invoiceType)
+  // Series without VAT (e.g. VDA receipts) hide every VAT reference
+  const rate = Number(config.data?.vat_rates?.[invoiceType] ?? config.data?.vat_rate ?? 0.1)
+  const withVat = rate > 0
   const lineAmount = (i: number) => {
     const at = valid.findIndex((l) => l.index === i)
     return at >= 0 && live.data?.line_amounts[at] !== undefined ? eur(live.data.line_amounts[at]) : '—'
@@ -147,7 +150,7 @@ export default function NewInvoicePage() {
     const payload = toPayload(v)
     setReviewTotals(null)
     setReviewing(payload)
-    setReviewTotals(await previewInvoice(payload.lines).catch(() => null))
+    setReviewTotals(await previewInvoice(payload.lines, payload.invoice_type).catch(() => null))
   }
 
   if (issued) {
@@ -266,9 +269,9 @@ export default function NewInvoicePage() {
                 <Field label="Descripción en la factura *" error={errors.lines?.[i]?.description?.message}><Input {...register(`lines.${i}.description`)} /></Field>
                 <Field label="Cantidad *" error={errors.lines?.[i]?.quantity?.message}><Input inputMode="decimal" {...register(`lines.${i}.quantity`)} /></Field>
                 <Field label="Unidad *" error={errors.lines?.[i]?.unit?.message}><Input list="units" {...register(`lines.${i}.unit`)} /></Field>
-                <Field label="Precio por unidad (sin IVA) *" error={errors.lines?.[i]?.unit_price?.message}><Input inputMode="decimal" placeholder="0,00" {...register(`lines.${i}.unit_price`)} /></Field>
+                <Field label={withVat ? 'Precio por unidad (sin IVA) *' : 'Precio por unidad *'} error={errors.lines?.[i]?.unit_price?.message}><Input inputMode="decimal" placeholder="0,00" {...register(`lines.${i}.unit_price`)} /></Field>
                 <div className="flex items-end justify-between">
-                  <span className="text-sm">Total sin IVA: <b>{lineAmount(i)}</b></span>
+                  <span className="text-sm">{withVat ? 'Total sin IVA' : 'Total'}: <b>{lineAmount(i)}</b></span>
                   {fields.length > 1 && (
                     <button type="button" aria-label="Quitar línea" onClick={() => remove(i)} className="rounded-lg p-2 hover:bg-primary-soft"><Trash2 className="size-5" /></button>
                   )}
@@ -280,9 +283,11 @@ export default function NewInvoicePage() {
           <Button type="button" variant="outline" onClick={() => append({ ...emptyLine })}><Plus className="size-4" /> Añadir línea</Button>
 
           <div className="ml-auto w-full max-w-xs rounded-lg bg-primary-soft p-3 text-sm" aria-live="polite">
-            <p className="flex justify-between"><span>Total sin IVA (base imponible)</span><b>{liveTotals ? eur(liveTotals.taxable_base) : '—'}</b></p>
-            <p className="flex justify-between"><span>IVA ({liveTotals ? Number(liveTotals.vat_rate) * 100 : Number(config.data?.vat_rate ?? 0.1) * 100}%)</span><b>{liveTotals ? eur(liveTotals.vat_amount) : '—'}</b></p>
-            <p className="mt-1 flex justify-between border-t border-border pt-1 text-base"><span>Total con IVA</span><b>{liveTotals ? eur(liveTotals.total) : '—'}</b></p>
+            {withVat && <>
+              <p className="flex justify-between"><span>Total sin IVA (base imponible)</span><b>{liveTotals ? eur(liveTotals.taxable_base) : '—'}</b></p>
+              <p className="flex justify-between"><span>IVA ({rate * 100}%)</span><b>{liveTotals ? eur(liveTotals.vat_amount) : '—'}</b></p>
+            </>}
+            <p className={withVat ? 'mt-1 flex justify-between border-t border-border pt-1 text-base' : 'flex justify-between text-base'}><span>{withVat ? 'Total con IVA' : 'Total'}</span><b>{liveTotals ? eur(liveTotals.total) : '—'}</b></p>
           </div>
 
           <Field label="Notas (aparecen en la factura)"><Textarea {...register('notes')} /></Field>
@@ -321,9 +326,11 @@ export default function NewInvoicePage() {
             </table>
             {reviewTotals ? (
               <div className="ml-auto w-64">
-                <p className="flex justify-between"><span>Total sin IVA</span><span>{eur(reviewTotals.taxable_base)}</span></p>
-                <p className="flex justify-between"><span>IVA ({Number(reviewTotals.vat_rate) * 100}%)</span><span>{eur(reviewTotals.vat_amount)}</span></p>
-                <p className="flex justify-between border-t border-border pt-1 text-base font-bold"><span>Total con IVA</span><span>{eur(reviewTotals.total)}</span></p>
+                {Number(reviewTotals.vat_rate) > 0 && <>
+                  <p className="flex justify-between"><span>Total sin IVA</span><span>{eur(reviewTotals.taxable_base)}</span></p>
+                  <p className="flex justify-between"><span>IVA ({Number(reviewTotals.vat_rate) * 100}%)</span><span>{eur(reviewTotals.vat_amount)}</span></p>
+                </>}
+                <p className="flex justify-between border-t border-border pt-1 text-base font-bold"><span>{Number(reviewTotals.vat_rate) > 0 ? 'Total con IVA' : 'Total'}</span><span>{eur(reviewTotals.total)}</span></p>
               </div>
             ) : <Spinner />}
             <ErrorMessage error={issue.error} />

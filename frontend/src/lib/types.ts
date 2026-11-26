@@ -185,7 +185,7 @@ export interface Invoice {
   totals: InvoiceTotals | null
 }
 
-export interface InvoiceConfig { enabled_types: InvoiceType[]; vat_rate: string }
+export interface InvoiceConfig { enabled_types: InvoiceType[]; vat_rate: string; vat_rates: Partial<Record<InvoiceType, string>> }
 
 export interface InvoiceLinePayload {
   product_id: string

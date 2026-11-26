@@ -22,23 +22,28 @@ from .mailer import send_email
 logger = logging.getLogger(__name__)
 
 
-def vat_rate() -> Decimal:
-    """Return the VAT rate applied to every line (settings invoicing.vat_rate)."""
+def vat_rate(invoice_type: e.InvoiceType | None = None) -> Decimal:
+    """Return the VAT rate of a series (invoicing.vat_rates), falling back to invoicing.vat_rate."""
+    rates = settings.invoicing.as_dict().get("vat_rates", {})
+    if invoice_type is not None and invoice_type.value in rates:
+        return Decimal(str(rates[invoice_type.value]))
     return Decimal(str(settings.invoicing.vat_rate))
 
 
 def get_config() -> s.InvoiceConfig:
-    """Return what the invoice form needs: the series that can be issued and the VAT rate."""
+    """Return what the invoice form needs: the series that can be issued and their VAT rates."""
     return s.InvoiceConfig(
         enabled_types=[t for t in e.InvoiceType if t.value in settings.invoicing.enabled_types],
         vat_rate=vat_rate(),
+        vat_rates={t: vat_rate(t) for t in e.InvoiceType},
     )
 
 
-def preview_totals(lines: list[s.PreviewLineIn]) -> s.InvoiceTotals:
-    """Compute the amounts of some lines without saving anything."""
-    amounts, base, vat, total = calculate_totals([(l.quantity, l.unit_price) for l in lines], vat_rate())
-    return s.InvoiceTotals(line_amounts=amounts, taxable_base=base, vat_rate=vat_rate(),
+def preview_totals(lines: list[s.PreviewLineIn], invoice_type: e.InvoiceType | None = None) -> s.InvoiceTotals:
+    """Compute the amounts of some lines of a series without saving anything."""
+    rate = vat_rate(invoice_type)
+    amounts, base, vat, total = calculate_totals([(l.quantity, l.unit_price) for l in lines], rate)
+    return s.InvoiceTotals(line_amounts=amounts, taxable_base=base, vat_rate=rate,
                            vat_amount=vat, total=total)
 
 
@@ -138,7 +143,7 @@ def create_invoice(session: Session, data: s.InvoiceCreate, created_by: str | No
             m.InvoiceItem(
                 position=index, product_id=line.product_id, product_name=products[line.product_id].name,
                 description=line.description, quantity=line.quantity, unit=line.unit,
-                unit_price=line.unit_price, tax_rate=vat_rate(),
+                unit_price=line.unit_price, tax_rate=vat_rate(data.invoice_type),
             )
             for index, line in enumerate(data.lines)
         ]

@@ -11,8 +11,8 @@ from el_setero_manolo_app import models as m
 from el_setero_manolo_app.crm.services.invoice_pdf import render_invoice_pdf
 
 
-def build_invoice(number="VDA-2026-0001", invoice_type=e.InvoiceType.VDA) -> m.Invoice:
-    """Return an in-memory invoice with one line (10 kg of boletus at 20 EUR/kg)."""
+def build_invoice(number="VDA-2026-0001", invoice_type=e.InvoiceType.VDA, tax_rate="0") -> m.Invoice:
+    """Return an in-memory invoice with one line (10 kg of boletus at 20 EUR/kg, VDA without VAT by default)."""
     invoice = m.Invoice(
         invoice_type=invoice_type, invoice_number=number, issue_date=date(2026, 11, 11),
         customer_name="Pedro Pérez García", customer_tax_id="12345678Z",
@@ -20,7 +20,7 @@ def build_invoice(number="VDA-2026-0001", invoice_type=e.InvoiceType.VDA) -> m.I
     )
     invoice.items = [m.InvoiceItem(
         position=0, product_name="Boletus edulis", description="Boletus frescos de calidad extra",
-        quantity=Decimal("10"), unit="kg", unit_price=Decimal("20"), tax_rate=Decimal("0.10"),
+        quantity=Decimal("10"), unit="kg", unit_price=Decimal("20"), tax_rate=Decimal(tax_rate),
     )]
     return invoice
 
@@ -40,14 +40,15 @@ class TestRenderInvoicePdf:
         assert len(PdfReader(io.BytesIO(data)).pages) == 1
 
     def test_1_contains_the_spec_content(self, issuer):
-        """Number, title, parties, line, base, VAT and total all appear."""
+        """A VDA receipt has number, title, parties, line and total, and no mention of invoice or VAT."""
         text = pdf_text(render_invoice_pdf(build_invoice()))
-        for expected in ("VDA-2026-0001", "Factura Venta Directa", "Manuel Test Titular", "VDA00000000X",
+        for expected in ("VDA-2026-0001", "Recibo Venta Directa", "Manuel Test Titular", "VDA00000000X",
                          "Pedro Pérez García", "12345678Z", "Calle Mayor 1", "Boletus edulis",
                          "Boletus frescos de calidad extra", "10 kg", "Fecha de expedición: 11/11/2026",
-                         "Fecha de operación: 05/11/2026", "10%",
-                         "200,00 €", "20,00 €", "220,00 €"):
+                         "Fecha de operación: 05/11/2026", "20,00 €", "Total 200,00 €"):
             assert expected in text, expected
+        for absent in ("Factura", "IVA", "Base imponible", "220,00 €"):
+            assert absent not in text, absent
 
     def test_2_no_email_or_phone_is_printed(self, issuer):
         """The customer block only has name, tax id and address."""
@@ -59,3 +60,10 @@ class TestRenderInvoicePdf:
         invoice = build_invoice()
         invoice.customer_name = "Bar <Los & Amigos>"
         assert "Los & Amigos" in pdf_text(render_invoice_pdf(invoice))
+
+    def test_4_series_with_vat_shows_base_and_vat(self, issuer):
+        """An invoice of a series with VAT keeps the VAT column, the taxable base and the VAT line."""
+        invoice = build_invoice("AGR-2026-0001", e.InvoiceType.AGRARIAN, tax_rate="0.10")
+        text = pdf_text(render_invoice_pdf(invoice))
+        for expected in ("Factura Agraria", "IVA (10%)", "Base imponible", "200,00 €", "20,00 €", "220,00 €"):
+            assert expected in text, expected

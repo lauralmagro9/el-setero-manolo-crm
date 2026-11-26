@@ -19,14 +19,14 @@ router = APIRouter(prefix="/invoices", tags=["invoices"])
 
 @router.get("/config", response_model=s.InvoiceConfig)
 def invoice_config():
-    """Series that can be issued today and the VAT rate."""
+    """Series that can be issued today and their VAT rates."""
     return svc.get_config()
 
 
 @router.post("/preview", response_model=s.InvoiceTotals)
 def preview(data: s.InvoicePreviewIn):
     """Compute amounts, VAT and total of some lines without saving."""
-    return svc.preview_totals(data.lines)
+    return svc.preview_totals(data.lines, data.invoice_type)
 
 
 @router.get("", response_model=s.Page[s.InvoiceOut])

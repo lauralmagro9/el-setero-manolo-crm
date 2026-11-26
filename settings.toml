@@ -37,7 +37,7 @@ address = ""
 logo_file = "assets/logo.png"
 
 [invoicing]
-# VAT applied to every line (fraction: 0.10 = 10 %)
+# Default VAT applied to every line (fraction: 0.10 = 10 %), used by series not listed in [invoicing.vat_rates]
 vat_rate = 0.10
 # Series that can be issued today; the others exist in the database but are not offered yet
 enabled_types = ["VDA"]
@@ -50,8 +50,14 @@ VDA = "VDA"
 Agrario = "AGR"
 Empresa = "EMP"
 
+# VAT of each series (key = value of InvoiceType). 0 = no VAT: the document shows no VAT column or lines
+[invoicing.vat_rates]
+VDA = 0
+Agrario = 0.10
+Empresa = 0.10
+
 [invoicing.titles]
-VDA = "Factura Venta Directa"
+VDA = "Recibo Venta Directa"
 Agrario = "Factura Agraria"
 Empresa = "Factura"
 

@@ -419,8 +419,9 @@ class PreviewLineIn(BaseModel):
 
 
 class InvoicePreviewIn(BaseModel):
-    """Lines to total before confirming."""
+    """Lines to total before confirming; the series decides the VAT rate (default one when omitted)."""
 
+    invoice_type: e.InvoiceType | None = None
     lines: list[PreviewLineIn] = Field(min_length=1)
 
 
@@ -481,7 +482,8 @@ class InvoiceConfig(BaseModel):
     """Settings the invoice form needs."""
 
     enabled_types: list[e.InvoiceType]
-    vat_rate: Decimal
+    vat_rate: Decimal  # default rate
+    vat_rates: dict[e.InvoiceType, Decimal]  # rate of each series (0 = no VAT)
 
 
 class InvoiceLineOut(ORMModel):

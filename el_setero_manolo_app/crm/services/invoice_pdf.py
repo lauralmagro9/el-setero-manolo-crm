@@ -84,17 +84,20 @@ def render_invoice_pdf(invoice: m.Invoice) -> bytes:
     story += [parties, Spacer(1, 1 * cm)]
 
     cell, head = st["cell"], st["head"]
-    rows = [[Paragraph(t, head) for t in ("PRODUCTO", "DESCRIPCIÓN", "PRECIO<br/>UNIDAD", "CANTIDAD", "IVA", "PRECIO TOTAL")]]
+    with_vat = vat_rate > 0  # a series without VAT (e.g. VDA receipts) prints no VAT column or lines
+    titles = ["PRODUCTO", "DESCRIPCIÓN", "PRECIO<br/>UNIDAD", "CANTIDAD"] + (["IVA"] if with_vat else []) + ["PRECIO TOTAL"]
+    rows = [[Paragraph(t, head) for t in titles]]
     for item, amount in zip(invoice.items, amounts):
         rows.append([
             Paragraph(escape(item.product_name or ""), cell),
             Paragraph(escape(item.description), cell),
             Paragraph(f"{format_money(item.unit_price)}/{escape(item.unit)}", cell),
             Paragraph(f"{format_quantity(item.quantity)} {escape(item.unit)}", cell),
-            Paragraph(f"{format_quantity(Decimal(item.tax_rate) * 100)}%", cell),
+            *([Paragraph(f"{format_quantity(Decimal(item.tax_rate) * 100)}%", cell)] if with_vat else []),
             Paragraph(format_money(amount), cell),
         ])
-    table = Table(rows, colWidths=[width * f for f in (0.18, 0.27, 0.17, 0.14, 0.09, 0.15)], repeatRows=1, hAlign="LEFT")
+    fractions = (0.18, 0.27, 0.17, 0.14, 0.09, 0.15) if with_vat else (0.20, 0.32, 0.17, 0.14, 0.17)
+    table = Table(rows, colWidths=[width * f for f in fractions], repeatRows=1, hAlign="LEFT")
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), LIGHT),
         ("GRID", (0, 0), (-1, -1), 0.5, LINE),
@@ -103,14 +106,13 @@ def render_invoice_pdf(invoice: m.Invoice) -> bytes:
     ]))
     story += [table, Spacer(1, 0.6 * cm)]
 
-    pct = format_quantity(vat_rate * 100)
-    totals = Table(
-        [[Paragraph("Base imponible", st["right"]), Paragraph(format_money(base), st["right"])],
-         [Paragraph(f"IVA ({pct}%)", st["right"]), Paragraph(format_money(vat), st["right"])],
-         [Paragraph("Total", st["total"]), Paragraph(format_money(total), st["total"])]],
-        colWidths=[width * 0.75, width * 0.25], hAlign="LEFT",
-    )
-    totals.setStyle(TableStyle([("LINEABOVE", (0, 2), (-1, 2), 0.5, LINE)]))
+    total_rows = [[Paragraph("Total", st["total"]), Paragraph(format_money(total), st["total"])]]
+    if with_vat:
+        pct = format_quantity(vat_rate * 100)
+        total_rows = [[Paragraph("Base imponible", st["right"]), Paragraph(format_money(base), st["right"])],
+                      [Paragraph(f"IVA ({pct}%)", st["right"]), Paragraph(format_money(vat), st["right"])]] + total_rows
+    totals = Table(total_rows, colWidths=[width * 0.75, width * 0.25], hAlign="LEFT")
+    totals.setStyle(TableStyle([("LINEABOVE", (0, -1), (-1, -1), 0.5, LINE)]))
     story.append(totals)
     if invoice.notes:
         story += [Spacer(1, 0.8 * cm), Paragraph(escape(invoice.notes), st["base"])]
@@ -118,6 +120,6 @@ def render_invoice_pdf(invoice: m.Invoice) -> bytes:
     buffer = io.BytesIO()
     SimpleDocTemplate(
         buffer, pagesize=A4, leftMargin=2 * cm, rightMargin=2 * cm, topMargin=1.5 * cm, bottomMargin=1.5 * cm,
-        title=invoice.invoice_number or "Factura",
+        title=invoice.invoice_number or title,
     ).build(story)
     return buffer.getvalue()

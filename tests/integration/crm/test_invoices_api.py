@@ -56,7 +56,8 @@ class TestCreateInvoice:
         assert body["customer_address"] == "Calle Mayor 1, Algeciras"
         assert body["created_by"] == "laura@example.com"
         totals = body["totals"]
-        assert (totals["taxable_base"], totals["vat_amount"], totals["total"]) == ("200.00", "20.00", "220.00")
+        assert (totals["taxable_base"], totals["vat_amount"], totals["total"]) == ("200.00", "0.00", "200.00")  # VDA has no VAT
+        assert body["items"][0]["tax_rate"] in ("0", "0.0000")
         company = session.scalar(select(m.Company).where(m.Company.id == uuid.UUID(body["company_id"])))
         assert company.name == "Frutería La Era" and company.type == ["frutería"]
         assert company.billing_name == "Pedro Pérez García"
@@ -158,6 +159,7 @@ class TestCreateInvoice:
         assert client.post("/api/invoices", json=payload(product, invoice_type="Agrario")).status_code == 422
         config = client.get("/api/invoices/config").json()
         assert config["enabled_types"] == ["VDA"] and float(config["vat_rate"]) == 0.10
+        assert float(config["vat_rates"]["VDA"]) == 0 and float(config["vat_rates"]["Agrario"]) == 0.10
 
     def test_11_line_validation(self, client, session, issuer):
         """No lines or a zero quantity are rejected."""
@@ -195,10 +197,18 @@ class TestCreateInvoice:
     def test_16_preview_matches_the_saved_totals(self, client, session, issuer):
         """The preview endpoint (quantity and price only) returns the amounts that will be saved."""
         product = make_product(session)
-        preview = client.post("/api/invoices/preview", json={"lines": [{"quantity": "10", "unit_price": "20"}]}).json()
+        preview = client.post("/api/invoices/preview", json={"invoice_type": "VDA", "lines": [{"quantity": "10", "unit_price": "20"}]}).json()
         saved = client.post("/api/invoices", json=payload(product)).json()["totals"]
         assert preview == saved
         assert preview["line_amounts"] == ["200.00"]
+
+    def test_18_preview_uses_the_vat_of_the_series(self, client):
+        """Without a series the default VAT applies; a series with VAT 0 (VDA) adds none."""
+        lines = [{"quantity": "10", "unit_price": "20"}]
+        default = client.post("/api/invoices/preview", json={"lines": lines}).json()
+        vda = client.post("/api/invoices/preview", json={"invoice_type": "VDA", "lines": lines}).json()
+        assert (default["vat_amount"], default["total"]) == ("20.00", "220.00")
+        assert (vda["vat_amount"], vda["total"]) == ("0.00", "200.00")
 
     def test_17_new_company_is_a_customer_by_default(self, client, session, issuer):
         """Role and customer status are not sent from the invoice form: the company is created as a customer."""

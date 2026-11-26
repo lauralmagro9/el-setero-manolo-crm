@@ -60,7 +60,7 @@ Facturas → Nueva factura issues an invoice without an order. An invoice belong
 - Existing company: its billing data is copied into the invoice (edit them from the form if they are missing). New company: every company field is required, plus the billing data, and it is created together with the invoice in one transaction.
 - The copy means editing the company later never changes an issued invoice.
 - Dates: fecha de expedición and fecha de operación (both default to today). Number `VDA-<year of the issue date>-<0001>`, one sequence per series and year.
-- Lines: the product is mandatory; the form shows the total without VAT and with VAT live (calculated by the API, VAT 10 % from `[invoicing] vat_rate`).
+- Lines: the product is mandatory; the form shows the totals live (calculated by the API). VAT comes from `[invoicing.vat_rates]` per series (fallback `[invoicing] vat_rate`). VDA is a receipt ("Recibo Venta Directa") with VAT 0: the form and the PDF show no VAT at all, only the total.
 - Only the VDA series can be issued for now (`[invoicing] enabled_types`); Agrario and Empresa already exist in the model.
 - Seller data (`ISSUER_NAME`, `ISSUER_TAX_ID`, `ISSUER_ADDRESS`) and the logo (`assets/logo.png`) are printed on the PDF; without them no invoice can be issued.
 - Email: set `EMAIL_ENABLED=true`, `EMAIL_SMTP_HOST`, `EMAIL_SMTP_PORT`, `EMAIL_SMTP_SSL` (true for port 465), `EMAIL_SMTP_USERNAME`, `EMAIL_SMTP_PASSWORD`, `EMAIL_SENDER` and `EMAIL_INVOICE_RECIPIENT` in `.env`. Every invoice is sent to that configured address (the customer is not emailed; the invoice carries no email or phone). Status: `pending` (email disabled or not sent yet), `sent`, `failed` (the invoice is kept; use *Enviar* to retry).
