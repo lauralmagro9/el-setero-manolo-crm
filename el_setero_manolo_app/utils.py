@@ -4,6 +4,7 @@ import logging
 import time
 import uuid
 from collections.abc import Iterable
+from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
 
@@ -71,6 +72,51 @@ def calculate_totals(
     base = sum(amounts, Decimal("0.00"))
     vat = round_money(base * Decimal(vat_rate))
     return amounts, base, vat, base + vat
+
+
+@dataclass(frozen=True)
+class InvoiceAmounts:
+    """Every amount of an invoice or receipt."""
+
+    line_amounts: list[Decimal]
+    taxable_base: Decimal
+    vat_amount: Decimal
+    compensation_amount: Decimal  # REAGP flat-rate compensation (added)
+    withholding_amount: Decimal  # IRPF withholding (subtracted)
+    total: Decimal
+
+
+def calculate_invoice_amounts(
+    lines: Iterable[tuple[Decimal, Decimal]],
+    vat_rate: Decimal,
+    compensation_rate: Decimal | None = None,
+    withholding_rate: Decimal | None = None,
+) -> InvoiceAmounts:
+    """Return the amounts of (quantity, unit price) lines, REAGP compensation and IRPF withholding included.
+
+    The compensation is computed on the base; the withholding on base + compensation, each rounded once.
+    Total = base + VAT + compensation - withholding.
+    """
+    amounts, base, vat, gross = calculate_totals(lines, vat_rate)
+    compensation = round_money(base * Decimal(compensation_rate or 0))
+    withholding = round_money((base + compensation) * Decimal(withholding_rate or 0))
+    return InvoiceAmounts(amounts, base, vat, compensation, withholding, gross + compensation - withholding)
+
+
+def stored_invoice_amounts(invoice, default_vat_rate: Decimal) -> InvoiceAmounts:
+    """Return the amounts of a stored invoice (models.Invoice) from the rates copied into it."""
+    rate = Decimal(str(invoice.items[0].tax_rate)) if invoice.items else Decimal(default_vat_rate)
+    return calculate_invoice_amounts(
+        [(Decimal(i.quantity), Decimal(i.unit_price)) for i in invoice.items], rate,
+        invoice.compensation_rate, invoice.withholding_rate,
+    )
+
+
+def strip_sale_code(tax_id: str, prefix: str) -> str:
+    """Return the NIF inside a direct-sale code (the code without its prefix and separators)."""
+    if prefix and tax_id.upper().startswith(prefix.upper()):
+        return tax_id[len(prefix):].lstrip(" -")
+    return tax_id
 
 
 def format_money(value: Decimal | float, symbol: str = "€") -> str:

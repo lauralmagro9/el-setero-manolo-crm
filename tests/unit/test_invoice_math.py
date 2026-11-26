@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from el_setero_manolo_app.utils import calculate_totals, format_money, format_quantity, round_money
+from el_setero_manolo_app.utils import calculate_invoice_amounts, calculate_totals, format_money, format_quantity, round_money, strip_sale_code
 
 
 class TestCalculateTotals:
@@ -34,6 +34,35 @@ class TestCalculateTotals:
     def test_3_round_money_half_up(self):
         """2.675 becomes 2.68 (plain half-up, no bankers rounding)."""
         assert round_money(Decimal("2.675")) == Decimal("2.68")
+
+
+class TestCalculateInvoiceAmounts:
+    """Tests for calculate_invoice_amounts (REAGP compensation and IRPF withholding)."""
+
+    def test_0_reagp_example(self):
+        """4000 kg at 0.50: base 2000 + 12 % compensation 240 - 2 % IRPF on 2240 (44.80) = 2195.20."""
+        result = calculate_invoice_amounts([(Decimal("4000"), Decimal("0.50"))], Decimal("0"),
+                                           Decimal("0.12"), Decimal("0.02"))
+        assert result.taxable_base == Decimal("2000.00")
+        assert result.compensation_amount == Decimal("240.00")
+        assert result.withholding_amount == Decimal("44.80")
+        assert result.total == Decimal("2195.20")
+
+    def test_1_without_rates_matches_calculate_totals(self):
+        """With no compensation or withholding the total is base + VAT."""
+        lines = [(Decimal("10"), Decimal("20"))]
+        result = calculate_invoice_amounts(lines, Decimal("0.10"))
+        assert (result.compensation_amount, result.withholding_amount) == (Decimal("0"), Decimal("0"))
+        assert result.total == calculate_totals(lines, Decimal("0.10"))[3]
+
+
+class TestStripSaleCode:
+    """Tests for strip_sale_code."""
+
+    def test_0_prefix_and_separator_are_removed(self):
+        """"VDA12345678Z" and "VDA-12345678Z" give the NIF; a plain NIF stays."""
+        for code in ("VDA12345678Z", "VDA-12345678Z", "12345678Z"):
+            assert strip_sale_code(code, "VDA") == "12345678Z"
 
 
 class TestFormatting:

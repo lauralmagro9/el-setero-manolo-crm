@@ -3,7 +3,7 @@
 import uuid
 from datetime import date
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from el_setero_manolo_app import models as m
 from el_setero_manolo_app.crm.services import invoices as invoices_service
@@ -227,6 +227,129 @@ class TestCreateInvoice:
         other = {**company, "tax_id": "B2", "address": "Plaza 3, Jerez", "billing_address": "Calle Fiscal 9"}
         different = client.post("/api/invoices", json=payload(product, new_company=other))
         assert different.json()["customer_address"] == "Calle Fiscal 9"
+
+
+REAGP = {"buyer_type": "empresa"}
+
+
+class TestReagpReceipt:
+    """Tests for VDA receipts to a company (Recibo Recolector REAGP)."""
+
+    def test_0_company_buyer_adds_compensation_and_withholds_irpf(self, client, session, issuer):
+        """4000 kg at 0.50: base 2000, compensation 12 % = 240, IRPF 2 % of 2240 = 44.80, total 2195.20."""
+        product = make_product(session)
+        body = client.post("/api/invoices", json=payload(
+            product, **REAGP, lines=[line(product, quantity="4000", unit_price="0.50")],
+        )).json()
+        assert body["buyer_type"] == "empresa"
+        assert body["invoice_number"] == f"REAGP-E001-{date.today().year}-0001"  # the company's own series
+        totals = body["totals"]
+        assert (totals["taxable_base"], totals["compensation_amount"], totals["withholding_amount"], totals["total"]) == (
+            "2000.00", "240.00", "44.80", "2195.20")
+        assert totals["vat_amount"] == "0.00"
+
+    def test_1_individual_buyer_keeps_the_plain_receipt(self, client, session, issuer):
+        """Without buyer_type nothing is added or withheld."""
+        product = make_product(session)
+        body = client.post("/api/invoices", json=payload(product)).json()
+        assert body["buyer_type"] == "particular"
+        totals = body["totals"]
+        assert float(totals["compensation_amount"]) == 0 and float(totals["withholding_amount"]) == 0
+        assert totals["total"] == "200.00"
+
+    def test_2_preview_matches_the_saved_reagp_totals(self, client, session, issuer):
+        """The preview with buyer_type "empresa" returns what is saved."""
+        product = make_product(session)
+        preview = client.post("/api/invoices/preview", json={
+            "invoice_type": "VDA", "buyer_type": "empresa", "lines": [{"quantity": "10", "unit_price": "20"}]}).json()
+        saved = client.post("/api/invoices", json=payload(product, **REAGP)).json()["totals"]
+        assert (preview["compensation_amount"], preview["withholding_amount"], preview["total"]) == ("24.00", "4.48", "219.52")
+        for key in ("taxable_base", "compensation_amount", "withholding_amount", "total"):
+            assert preview[key] == saved[key], key
+
+    def test_3_company_buyer_only_for_vda(self, client, session, issuer):
+        """A company buyer in another series is rejected."""
+        product = make_product(session)
+        response = client.post("/api/invoices", json=payload(product, invoice_type="Agrario", buyer_type="empresa"))
+        assert response.status_code == 422
+
+    def test_4_balance_view_uses_the_receipt_total(self, client, session, issuer):
+        """invoice_balance totals a REAGP receipt like the API (base + compensation - withholding)."""
+        product = make_product(session)
+        body = client.post("/api/invoices", json=payload(
+            product, **REAGP, lines=[line(product, quantity="4000", unit_price="0.50")],
+        )).json()
+        row = session.execute(text("SELECT * FROM invoice_balance WHERE invoice_id = :id"),
+                              {"id": uuid.UUID(body["id"])}).mappings().one()
+        assert float(row["total_amount"]) == 2195.20
+        assert float(row["total_before_tax"]) == 2000.00
+
+    def test_5_rates_are_a_copy(self, client, session, issuer, monkeypatch):
+        """Changing the REAGP rates in settings does not alter a receipt already issued."""
+        from el_setero_manolo_app.config import settings
+
+        product = make_product(session)
+        body = client.post("/api/invoices", json=payload(product, **REAGP)).json()
+        monkeypatch.setitem(settings.invoicing.reagp.as_dict(), "compensation_rate", 0.5)
+        again = client.get(f"/api/invoices/{body['id']}").json()
+        assert again["totals"]["total"] == body["totals"]["total"]
+
+
+    def test_6_each_company_has_its_own_series(self, client, session, issuer):
+        """Every company is numbered apart, keeps its key, and the general VDA series is not affected."""
+        product = make_product(session)
+        first = billed_company(session)
+        second = billed_company(session, "Bar Dos", tax_id="B22222222")
+        year = date.today().year
+
+        def issue(company, **extra):
+            data = {"company_id": str(company.id), "lines": [line(product)], **REAGP, **extra}
+            return client.post("/api/invoices", json=data).json()["invoice_number"]
+
+        assert [issue(first), issue(second), issue(first)] == [
+            f"REAGP-E001-{year}-0001", f"REAGP-E002-{year}-0001", f"REAGP-E001-{year}-0002"]
+        assert issue(first, buyer_type="particular") == f"VDA-{year}-0004"  # after 3 traceability documents
+
+    def test_7_weight_unit_is_required(self, client, session, issuer):
+        """A company receipt with a line not in kg is rejected."""
+        product = make_product(session)
+        boxes = client.post("/api/invoices", json=payload(product, **REAGP, lines=[line(product, unit="caja")]))
+        assert boxes.status_code == 422
+
+    def test_8_traceability_download_and_email_only_for_companies(
+        self, client, session, issuer, email_enabled, sent_emails
+    ):
+        """A company receipt has a traceability PDF, emailed with it; an individual one has none."""
+        product = make_product(session)
+        company = client.post("/api/invoices", json=payload(product, **REAGP)).json()
+        assert len(sent_emails[0]["attachments"]) == 2
+        response = client.get(f"/api/invoices/{company['id']}/traceability")
+        assert response.status_code == 200 and response.content.startswith(b"%PDF")
+        other = client.post("/api/invoices", json={"company_id": company["company_id"], "lines": [line(product)]}).json()
+        assert len(sent_emails[1]["attachments"]) == 1
+        assert client.get(f"/api/invoices/{other['id']}/traceability").status_code == 404
+
+
+    def test_9_traceability_shares_the_general_vda_series(self, client, session, issuer):
+        """A company receipt's traceability takes VDA-0001, so the next individual receipt is VDA-0002."""
+        product = make_product(session)
+        year = date.today().year
+        company = client.post("/api/invoices", json=payload(product, **REAGP)).json()
+        assert company["traceability_number"] == f"VDA-{year}-0001"
+        data = {"company_id": company["company_id"], "lines": [line(product)]}
+        individual = client.post("/api/invoices", json=data).json()
+        assert individual["invoice_number"] == f"VDA-{year}-0002"
+        assert individual["traceability_number"] is None
+
+
+    def test_10_company_receipt_needs_the_holder_address(self, client, session, issuer, monkeypatch):
+        """Without ISSUER_HOME_ADDRESS a company receipt is refused; an individual one is still issued."""
+        from el_setero_manolo_app.config import settings
+
+        monkeypatch.setitem(settings.issuer.as_dict(), "home_address", "")
+        product = make_product(session)
+        assert client.post("/api/invoices", json=payload(product, **REAGP)).status_code == 503
+        assert client.post("/api/invoices", json=payload(product)).status_code == 201
 
 
 class TestInvoiceEmail:

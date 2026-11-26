@@ -94,6 +94,8 @@ class Company(Base):
     name: Mapped[str] = mapped_column(String(200))
     # Fiscal NIF/CIF: the one printed on invoices
     tax_id: Mapped[str | None] = mapped_column(String(30))
+    # Unique number of the company's own series of REAGP receipts (assigned on the first one)
+    receipt_series: Mapped[int | None] = mapped_column(unique=True)
     # Billing data printed on invoices; it differs from the trade name when the business is a
     # self-employed person (the owner's name and address go on the invoice)
     billing_name: Mapped[str | None] = mapped_column(String(200))
@@ -450,7 +452,7 @@ class Invoice(Base):
     """A billing document; it may come from an order or be issued by hand."""
 
     __tablename__ = "invoice"
-    __table_args__ = (UniqueConstraint("invoice_type", "fiscal_year", "sequence_number"),)
+    __table_args__ = (UniqueConstraint("invoice_type", "series_key", "fiscal_year", "sequence_number"),)
 
     id: Mapped[uuid.UUID] = pk_column()
     order_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orders.id"), index=True)
@@ -459,6 +461,9 @@ class Invoice(Base):
         enum_column(e.InvoiceType), default=e.InvoiceType.VDA
     )
     invoice_number: Mapped[str | None] = mapped_column(String(50), unique=True)
+    series_key: Mapped[str] = mapped_column(String(20), default="")  # company series; "" = the general one
+    # Number of the traceability document of a REAGP receipt, taken from the general VDA series
+    traceability_number: Mapped[str | None] = mapped_column(String(50), unique=True)
     fiscal_year: Mapped[int | None] = mapped_column()
     sequence_number: Mapped[int | None] = mapped_column()
     issue_date: Mapped[date | None] = mapped_column(Date)  # fecha de expedición
@@ -472,6 +477,13 @@ class Invoice(Base):
     customer_name: Mapped[str | None] = mapped_column(String(200))
     customer_tax_id: Mapped[str | None] = mapped_column(String(30))
     customer_address: Mapped[str | None] = mapped_column(String(300))
+    # VDA receipts to a company follow the REAGP: flat-rate compensation added and IRPF withheld.
+    # The rates are copied when issuing, so a later change in settings never alters an issued receipt.
+    buyer_type: Mapped[e.BuyerType] = mapped_column(
+        enum_column(e.BuyerType), default=e.BuyerType.INDIVIDUAL
+    )
+    compensation_rate: Mapped[Decimal] = mapped_column(PCT, default=0)
+    withholding_rate: Mapped[Decimal] = mapped_column(PCT, default=0)
     notes: Mapped[str | None] = mapped_column(Text)
     # Emailing of the PDF
     email_status: Mapped[e.EmailStatus] = mapped_column(
@@ -497,6 +509,7 @@ class InvoiceCounter(Base):
     __tablename__ = "invoice_counter"
 
     invoice_type: Mapped[e.InvoiceType] = mapped_column(enum_column(e.InvoiceType), primary_key=True)
+    series_key: Mapped[str] = mapped_column(String(20), primary_key=True, default="")
     fiscal_year: Mapped[int] = mapped_column(primary_key=True)
     last_number: Mapped[int] = mapped_column(default=0)
 
@@ -512,6 +525,7 @@ class InvoiceItem(Base):
     product_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("product.id"))
     position: Mapped[int] = mapped_column(default=0)
     product_name: Mapped[str | None] = mapped_column(String(200))  # copy, as issued
+    species: Mapped[str | None] = mapped_column(String(200))  # copy, as issued (traceability)
     description: Mapped[str] = mapped_column(Text)
     quantity: Mapped[Decimal] = mapped_column(QTY)
     unit: Mapped[str] = mapped_column(String(20))

@@ -13,7 +13,7 @@ from alembic import op
 from el_setero_manolo_app import enums as e
 from el_setero_manolo_app.security import secure_public_schema
 from el_setero_manolo_app.utils import enum_column
-from el_setero_manolo_app.crm.views import INVOICE_BALANCE
+from el_setero_manolo_app.crm.views import INVOICE_BALANCE_BEFORE_REAGP
 
 
 # revision identifiers, used by Alembic.
@@ -97,4 +97,4 @@ def downgrade() -> None:
         op.drop_column('invoice', column)
     op.alter_column('invoice', 'order_id', nullable=False)
     op.drop_column('company', 'legal_name')
-    op.execute(INVOICE_BALANCE.replace(NEW_CUSTOMER_NAME, OLD_CUSTOMER_NAME))
+    op.execute(INVOICE_BALANCE_BEFORE_REAGP.replace(NEW_CUSTOMER_NAME, OLD_CUSTOMER_NAME))

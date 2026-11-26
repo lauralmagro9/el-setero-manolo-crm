@@ -10,7 +10,7 @@ from .... import schemas as s
 from .... import models as m
 from ...services import deletion
 from ...services import invoices as svc
-from ...services.invoice_pdf import render_invoice_pdf
+from ...services.invoice_pdf import render_invoice_pdf, render_traceability_pdf
 from ..auth import AuthUser, current_user
 from ..deps import PageParams, get_db
 
@@ -25,8 +25,8 @@ def invoice_config():
 
 @router.post("/preview", response_model=s.InvoiceTotals)
 def preview(data: s.InvoicePreviewIn):
-    """Compute amounts, VAT and total of some lines without saving."""
-    return svc.preview_totals(data.lines, data.invoice_type)
+    """Compute amounts, VAT, REAGP compensation/withholding and total of some lines without saving."""
+    return svc.preview_totals(data.lines, data.invoice_type, data.buyer_type)
 
 
 @router.get("", response_model=s.Page[s.InvoiceOut])
@@ -74,6 +74,16 @@ def download_pdf(invoice_id: uuid.UUID, db: Session = Depends(get_db)):
     return Response(
         render_invoice_pdf(invoice), media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{invoice.invoice_number}.pdf"'},
+    )
+
+
+@router.get("/{invoice_id}/traceability")
+def download_traceability(invoice_id: uuid.UUID, db: Session = Depends(get_db)):
+    """Download the traceability document of a REAGP receipt (VDA to a company)."""
+    invoice = svc.get_traceability(db, invoice_id)
+    return Response(
+        render_traceability_pdf(invoice), media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{svc.traceability_filename(invoice)}"'},
     )
 
 

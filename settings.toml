@@ -27,7 +27,7 @@ default_unit = "kg"
 
 
 [issuer]
-# Seller data printed on the invoices. Real values go in .env (ISSUER_NAME, ISSUER_TAX_ID, ISSUER_ADDRESS)
+# Seller data printed on the invoices. Real values go in .env (ISSUER_NAME, ISSUER_TAX_ID, ISSUER_ADDRESS, ISSUER_HOME_ADDRESS)
 holder_label = "Agricultor titular de la explotación"
 name = ""
 tax_id = ""
@@ -35,6 +35,17 @@ address_label = "Dirección de la explotación"
 address = ""
 # Logo printed on the invoices, relative to the project root
 logo_file = "assets/logo.png"
+# Image of the holder's signature printed in the signature box of the REAGP receipts, relative to the
+# project root. Leave empty to print the box blank so the holder signs it by hand.
+signature_file = ""
+# ISSUER_TAX_ID is the direct-sale code: this prefix + the NIF. REAGP receipts print only the NIF
+# (the prefix removed); the traceability document prints the whole code.
+# Holder's own address, printed on REAGP receipts instead of the farm one: set ISSUER_HOME_ADDRESS in .env
+home_address_label = "Dirección"
+home_address = ""
+sale_code_prefix = "VDA"
+sale_code_label = "Código de venta directa"
+signature_label = "Firma del titular de la explotación"
 
 [invoicing]
 # Default VAT applied to every line (fraction: 0.10 = 10 %), used by series not listed in [invoicing.vat_rates]
@@ -60,6 +71,24 @@ Empresa = 0.10
 VDA = "Recibo Venta Directa"
 Agrario = "Factura Agraria"
 Empresa = "Factura"
+
+# VDA receipt to a company: the holder is in the REAGP, so the buyer adds the flat-rate compensation
+# and withholds IRPF. The withholding is computed on base + compensation.
+[invoicing.reagp]
+title = "RECIBO RECOLECTOR REAGP"
+compensation_rate = 0.12
+withholding_rate = 0.02
+# Each company has its own series: <number_prefix>-<company key>-<year>-<sequence>, e.g. REAGP-E001-2026-0001.
+# The company key is assigned on its first REAGP receipt and never changes.
+number_prefix = "REAGP"
+company_key_prefix = "E"
+company_key_digits = 3
+# Lines of a REAGP receipt must be weighed in this unit (the traceability document states the exact weight)
+weight_unit = "kg"
+operation_place_label = "Lugar de la operación"
+operation_place = "Parauta (España)"
+traceability_title = "DOCUMENTO DE TRAZABILIDAD"
+legend = "Agricultor acogido al Régimen Especial de Agricultura, Ganadería y Pesca del IVA."
 
 [email]
 # When false, invoices are saved with email status "pending" and nothing is sent (dev default)

@@ -128,6 +128,9 @@ export interface LotAlert {
 export const INVOICE_TYPES = ['VDA', 'Agrario', 'Empresa'] as const
 export type InvoiceType = (typeof INVOICE_TYPES)[number]
 export type EmailStatus = 'pending' | 'sent' | 'failed'
+/** Who buys in a VDA receipt: an individual (plain receipt) or a company (REAGP receipt). */
+export const BUYER_TYPES = ['particular', 'empresa'] as const
+export type BuyerType = (typeof BUYER_TYPES)[number]
 
 export const PRODUCT_FORMATS = ['Fresco', 'Congelado', 'Deshidratado'] as const
 export type ProductFormat = (typeof PRODUCT_FORMATS)[number]
@@ -150,6 +153,10 @@ export interface InvoiceTotals {
   taxable_base: string
   vat_rate: string
   vat_amount: string
+  compensation_rate: string // REAGP flat-rate compensation (added)
+  compensation_amount: string
+  withholding_rate: string // IRPF withholding (subtracted)
+  withholding_amount: string
   total: string
 }
 
@@ -157,6 +164,7 @@ export interface InvoiceLine {
   id: string
   product_id: string | null
   product_name: string | null
+  species: string | null
   description: string
   unit: string
   quantity: string
@@ -167,6 +175,7 @@ export interface InvoiceLine {
 export interface Invoice {
   id: string
   invoice_number: string | null
+  traceability_number: string | null
   invoice_type: InvoiceType
   issue_date: string | null
   operation_date: string | null
@@ -175,6 +184,9 @@ export interface Invoice {
   customer_name: string | null
   customer_tax_id: string | null
   customer_address: string | null
+  buyer_type: BuyerType | null
+  compensation_rate: string | null
+  withholding_rate: string | null
   notes: string | null
   email_status: EmailStatus
   email_recipient: string | null
@@ -185,7 +197,14 @@ export interface Invoice {
   totals: InvoiceTotals | null
 }
 
-export interface InvoiceConfig { enabled_types: InvoiceType[]; vat_rate: string; vat_rates: Partial<Record<InvoiceType, string>> }
+export interface InvoiceConfig {
+  enabled_types: InvoiceType[]
+  vat_rate: string
+  vat_rates: Partial<Record<InvoiceType, string>>
+  compensation_rate: string // REAGP receipts (VDA to a company)
+  withholding_rate: string
+  weight_unit: string // unit every line of a REAGP receipt must use
+}
 
 export interface InvoiceLinePayload {
   product_id: string
@@ -211,6 +230,7 @@ export interface NewCompanyPayload {
 /** Either `company_id` (existing company) or `new_company` (created with the invoice). */
 export interface InvoicePayload {
   invoice_type: InvoiceType
+  buyer_type?: BuyerType // only VDA: 'empresa' issues a REAGP receipt
   issue_date?: string | null
   operation_date?: string | null
   company_id?: string | null

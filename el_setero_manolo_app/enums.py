@@ -117,6 +117,13 @@ class InvoiceType(StrEnum):
     COMPANY = "Empresa"
 
 
+class BuyerType(StrEnum):
+    """Who buys in a VDA receipt: an individual (plain receipt) or a company (REAGP receipt)."""
+
+    INDIVIDUAL = "particular"
+    COMPANY = "empresa"
+
+
 class EmailStatus(StrEnum):
     """Whether the invoice PDF has been emailed."""
 

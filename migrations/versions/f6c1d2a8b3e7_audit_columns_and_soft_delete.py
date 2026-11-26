@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 from el_setero_manolo_app.security import secure_public_schema
-from el_setero_manolo_app.crm.views import create_views, drop_views
+from el_setero_manolo_app.crm.views import INVOICE_BALANCE_BEFORE_REAGP, VIEWS, drop_views
 
 
 # revision identifiers, used by Alembic.
@@ -94,7 +94,8 @@ def upgrade() -> None:
 
     _rename_customer_statuses(STATUS_RENAMES)
 
-    create_views(bind)
+    for sql in {**VIEWS, 'invoice_balance': INVOICE_BALANCE_BEFORE_REAGP}.values():
+        op.execute(sql)
     secure_public_schema(bind)
 
 

@@ -1,6 +1,7 @@
-"""PDF of an invoice, laid out like the El Setero template."""
+"""PDFs of an invoice and of its traceability document, laid out like the El Setero template."""
 
 import io
+from datetime import date
 from decimal import Decimal
 from xml.sax.saxutils import escape
 
@@ -12,7 +13,7 @@ from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Tabl
 
 from ... import models as m
 from ...config import PROJECT_ROOT, settings
-from ...utils import calculate_totals, format_money, format_quantity
+from ...utils import format_money, format_quantity, stored_invoice_amounts, strip_sale_code
 
 GREY = colors.HexColor("#555555")
 LIGHT = colors.HexColor("#EFEFEF")
@@ -43,45 +44,118 @@ def _labelled(label: str, value: str | None, st: dict) -> Paragraph | None:
     return Paragraph(f"{escape(label)}: <b>{escape(value)}</b>", st["base"])
 
 
-def render_invoice_pdf(invoice: m.Invoice) -> bytes:
-    """Return the PDF of `invoice`, built only from what is stored in it (a historical copy)."""
-    st = _styles()
+def _signature_box(width: float, st: dict) -> Table:
+    """Box where the holder signs: their signature image when configured, blank space otherwise."""
     issuer = settings.issuer
-    vat_rate = Decimal(str(invoice.items[0].tax_rate)) if invoice.items else Decimal(str(settings.invoicing.vat_rate))
-    amounts, base, vat, total = calculate_totals(
-        [(Decimal(i.quantity), Decimal(i.unit_price)) for i in invoice.items], vat_rate
+    signature_file = issuer.as_dict().get("signature_file") or ""
+    signature_path = PROJECT_ROOT / signature_file if signature_file else None
+    if signature_path and signature_path.is_file():
+        signature = Image(str(signature_path), width=5 * cm, height=2.2 * cm, kind="proportional")
+    else:
+        signature = Spacer(1, 2.2 * cm)
+    label = issuer.as_dict().get("signature_label") or "Firma del titular de la explotación"
+    box = Table(
+        [[Paragraph(escape(label), st["head"])], [signature], [Paragraph(escape(issuer.name), st["base"])]],
+        colWidths=[width * 0.45], hAlign="LEFT",
     )
-    story = []
-    width = A4[0] - 4 * cm - 12  # frame width: page minus margins minus the frame padding
+    box.setStyle(TableStyle([
+        ("BOX", (0, 0), (-1, -1), 0.5, LINE),
+        ("BACKGROUND", (0, 0), (-1, 0), LIGHT),
+        ("LINEBELOW", (0, 0), (-1, 0), 0.5, LINE),
+        ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    return box
 
-    logo_path = PROJECT_ROOT / issuer.logo_file
+
+def _frame_width() -> float:
+    """Usable width: page minus margins minus the frame padding."""
+    return A4[0] - 4 * cm - 12
+
+
+def _date(value: date | None) -> str:
+    """A date as dd/mm/yyyy ('' when there is none)."""
+    return value.strftime("%d/%m/%Y") if value else ""
+
+
+def _header(title: str, references: list[str], st: dict) -> list:
+    """Logo and document numbers (one per line) on top, then the title."""
+    width = _frame_width()
+    logo_path = PROJECT_ROOT / settings.issuer.logo_file
     logo = Image(str(logo_path), width=3 * cm, height=3 * cm, kind="proportional") if logo_path.is_file() else ""
-    header = Table([[logo, Paragraph(f"Nº: {escape(invoice.invoice_number or '')}", st["number"])]],
-                   colWidths=[width * 0.5, width * 0.5], hAlign="LEFT")
+    header = Table([[logo, Paragraph("<br/>".join(escape(r) for r in references), st["number"])]],
+                   colWidths=[width * 0.35, width * 0.65], hAlign="LEFT")
     header.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (0, 0), 0)]))
-    story += [header, Spacer(1, 1.2 * cm)]
+    return [header, Spacer(1, 1.2 * cm), Paragraph(escape(title), st["title"]), Spacer(1, 0.8 * cm)]
 
-    title = settings.invoicing.titles.as_dict().get(invoice.invoice_type.value, "Factura")
-    story += [Paragraph(escape(title), st["title"]), Spacer(1, 0.8 * cm)]
 
-    issue_date = invoice.issue_date.strftime("%d/%m/%Y") if invoice.issue_date else ""
-    operation_date = invoice.operation_date.strftime("%d/%m/%Y") if invoice.operation_date else issue_date
-    left = [
-        Paragraph(escape(issuer.holder_label) + ":", st["base"]),
-        Paragraph(escape(issuer.name), st["bold"]),
-        Paragraph(escape(issuer.tax_id), st["bold"]),
-        _labelled(issuer.address_label, issuer.address, st),
-        _labelled("Fecha de expedición", issue_date, st),
-        _labelled("Fecha de operación", operation_date, st),
-    ]
+def _parties(invoice: m.Invoice, left: list, st: dict) -> list:
+    """Seller block (`left`, empty entries skipped) beside the buyer's data."""
+    width = _frame_width()
     right = [
         _labelled("Cliente", invoice.customer_name, st),
         _labelled("NIF/CIF", invoice.customer_tax_id, st),
         _labelled("Dirección", invoice.customer_address, st),
     ]
-    parties = Table([[[p for p in left if p], [p for p in right if p]]], colWidths=[width * 0.5, width * 0.5], hAlign="LEFT")
+    parties = Table([[[p for p in left if p], [p for p in right if p]]],
+                    colWidths=[width * 0.5, width * 0.5], hAlign="LEFT")
     parties.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (0, 0), 0)]))
-    story += [parties, Spacer(1, 1 * cm)]
+    return [parties, Spacer(1, 1 * cm)]
+
+
+def _grid(rows: list, col_widths: list[float]) -> Table:
+    """Table of lines with a shaded header row."""
+    table = Table(rows, colWidths=col_widths, repeatRows=1, hAlign="LEFT")
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), LIGHT),
+        ("GRID", (0, 0), (-1, -1), 0.5, LINE),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    return table
+
+
+def _build(story: list, title: str) -> bytes:
+    """Lay the story out on A4 and return the PDF bytes."""
+    buffer = io.BytesIO()
+    SimpleDocTemplate(
+        buffer, pagesize=A4, leftMargin=2 * cm, rightMargin=2 * cm, topMargin=1.5 * cm, bottomMargin=1.5 * cm,
+        title=title,
+    ).build(story)
+    return buffer.getvalue()
+
+
+def render_invoice_pdf(invoice: m.Invoice) -> bytes:
+    """Return the PDF of `invoice`, built only from what is stored in it (a historical copy)."""
+    st = _styles()
+    issuer = settings.issuer
+    vat_rate = Decimal(str(invoice.items[0].tax_rate)) if invoice.items else Decimal(str(settings.invoicing.vat_rate))
+    totals_ = stored_invoice_amounts(invoice, vat_rate)
+    amounts, base, vat, total = totals_.line_amounts, totals_.taxable_base, totals_.vat_amount, totals_.total
+    compensation_rate = Decimal(invoice.compensation_rate or 0)
+    withholding_rate = Decimal(invoice.withholding_rate or 0)
+    reagp = compensation_rate > 0  # VDA receipt to a company: REAGP receipt
+    width = _frame_width()
+    title = settings.invoicing.titles.as_dict().get(invoice.invoice_type.value, "Factura")
+    if reagp:
+        title = settings.invoicing.reagp.title
+    tax_id = strip_sale_code(issuer.tax_id, issuer.sale_code_prefix) if reagp else issuer.tax_id
+    issue_date = _date(invoice.issue_date)
+    story = _header(title, [f"Nº: {invoice.invoice_number or ''}"], st)
+    # A REAGP receipt goes straight to the name, with the holder's own address and the place of operation
+    holder = None if reagp else Paragraph(escape(issuer.holder_label) + ":", st["base"])
+    address = (_labelled(issuer.home_address_label, issuer.home_address, st) if reagp
+               else _labelled(issuer.address_label, issuer.address, st))
+    place = (_labelled(settings.invoicing.reagp.operation_place_label,
+                       settings.invoicing.reagp.operation_place, st) if reagp else None)
+    story += _parties(invoice, [
+        holder,
+        Paragraph(escape(issuer.name), st["bold"]),
+        _labelled("NIF", tax_id, st) if reagp else Paragraph(escape(tax_id), st["bold"]),
+        address,
+        _labelled("Fecha de expedición", issue_date, st),
+        _labelled("Fecha de operación", _date(invoice.operation_date) or issue_date, st),
+        place,
+    ], st)
 
     cell, head = st["cell"], st["head"]
     with_vat = vat_rate > 0  # a series without VAT (e.g. VDA receipts) prints no VAT column or lines
@@ -97,29 +171,62 @@ def render_invoice_pdf(invoice: m.Invoice) -> bytes:
             Paragraph(format_money(amount), cell),
         ])
     fractions = (0.18, 0.27, 0.17, 0.14, 0.09, 0.15) if with_vat else (0.20, 0.32, 0.17, 0.14, 0.17)
-    table = Table(rows, colWidths=[width * f for f in fractions], repeatRows=1, hAlign="LEFT")
-    table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), LIGHT),
-        ("GRID", (0, 0), (-1, -1), 0.5, LINE),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-    ]))
+    table = _grid(rows, [width * f for f in fractions])
     story += [table, Spacer(1, 0.6 * cm)]
 
-    total_rows = [[Paragraph("Total", st["total"]), Paragraph(format_money(total), st["total"])]]
+    def money_row(label: str, value: Decimal, style: str = "right") -> list[Paragraph]:
+        """One 'label | amount' row of the totals block."""
+        return [Paragraph(escape(label), st[style]), Paragraph(escape(format_money(value)), st[style])]
+
+    total_rows = []
+    if with_vat or reagp:
+        total_rows.append(money_row("Base imponible", base))
     if with_vat:
-        pct = format_quantity(vat_rate * 100)
-        total_rows = [[Paragraph("Base imponible", st["right"]), Paragraph(format_money(base), st["right"])],
-                      [Paragraph(f"IVA ({pct}%)", st["right"]), Paragraph(format_money(vat), st["right"])]] + total_rows
+        total_rows.append(money_row(f"IVA ({format_quantity(vat_rate * 100)}%)", vat))
+    if reagp:
+        total_rows.append(money_row(f"Compensación REAGP ({format_quantity(compensation_rate * 100)}%)",
+                                    totals_.compensation_amount))
+        total_rows.append(money_row(f"Retención IRPF ({format_quantity(withholding_rate * 100)}%)",
+                                    -totals_.withholding_amount))
+    total_rows.append(money_row("Total recibo" if reagp else "Total", total, "total"))
     totals = Table(total_rows, colWidths=[width * 0.75, width * 0.25], hAlign="LEFT")
     totals.setStyle(TableStyle([("LINEABOVE", (0, -1), (-1, -1), 0.5, LINE)]))
     story.append(totals)
+    if reagp:
+        story += [Spacer(1, 0.8 * cm), Paragraph(escape(settings.invoicing.reagp.legend), st["base"])]
     if invoice.notes:
         story += [Spacer(1, 0.8 * cm), Paragraph(escape(invoice.notes), st["base"])]
+    if reagp:
+        story += [Spacer(1, 1 * cm), _signature_box(width, st)]
 
-    buffer = io.BytesIO()
-    SimpleDocTemplate(
-        buffer, pagesize=A4, leftMargin=2 * cm, rightMargin=2 * cm, topMargin=1.5 * cm, bottomMargin=1.5 * cm,
-        title=invoice.invoice_number or title,
-    ).build(story)
-    return buffer.getvalue()
+    return _build(story, invoice.invoice_number or title)
+
+
+def render_traceability_pdf(invoice: m.Invoice) -> bytes:
+    """Return the traceability document of a REAGP receipt: who, what and how much; no prices."""
+    st = _styles()
+    issuer = settings.issuer
+    reagp = settings.invoicing.reagp
+    width = _frame_width()
+    story = _header(reagp.traceability_title, [f"Nº: {invoice.traceability_number or ''}",
+                                              f"Recibo asociado Nº: {invoice.invoice_number or ''}"], st)
+    story += _parties(invoice, [
+        _labelled(issuer.sale_code_label, issuer.tax_id, st),
+        Paragraph(escape(issuer.holder_label) + ":", st["base"]),
+        Paragraph(escape(issuer.name), st["bold"]),
+        _labelled("NIF", strip_sale_code(issuer.tax_id, issuer.sale_code_prefix), st),
+        _labelled(issuer.address_label, issuer.address, st),
+        _labelled("Fecha", _date(invoice.operation_date or invoice.issue_date), st),
+    ], st)
+
+    cell, head = st["cell"], st["head"]
+    rows = [[Paragraph(t, head) for t in ("ESPECIE", "PRODUCTO", "DESCRIPCIÓN", "PESO")]]
+    for item in invoice.items:
+        rows.append([
+            Paragraph(escape(item.species or item.product_name or ""), cell),
+            Paragraph(escape(item.product_name or ""), cell),
+            Paragraph(escape(item.description), cell),
+            Paragraph(f"{format_quantity(item.quantity)} {escape(item.unit)}", cell),
+        ])
+    story.append(_grid(rows, [width * f for f in (0.28, 0.24, 0.31, 0.17)]))
+    return _build(story, f"Trazabilidad {invoice.traceability_number or ''}")

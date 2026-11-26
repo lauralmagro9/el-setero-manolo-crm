@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import DeleteButton from '@/components/DeleteButton'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Input, PageHeader, Select, Spinner } from '@/components/ui'
-import { downloadInvoicePdf, resendInvoice, useApiMutation, useInvoices } from '@/lib/hooks'
+import { downloadInvoicePdf, downloadTraceabilityPdf, resendInvoice, useApiMutation, useInvoices } from '@/lib/hooks'
 import type { EmailStatus, Invoice } from '@/lib/types'
 import { formatDate } from '@/lib/utils'
 
@@ -23,12 +23,17 @@ function Row({ invoice }: { invoice: Invoice }) {
       <p className="text-sm">{invoice.customer_name} <span className="text-muted">· {invoice.issue_date && formatDate(invoice.issue_date)}</span></p>
       <div className="flex flex-wrap items-center gap-2">
         <Badge>{invoice.invoice_type}</Badge>
+        {invoice.buyer_type === 'empresa' && <Badge>REAGP</Badge>}
+        {invoice.traceability_number && <span className="text-xs text-muted">Trazabilidad {invoice.traceability_number}</span>}
         <Badge tone={emailTone[invoice.email_status]}>{emailLabel[invoice.email_status]}</Badge>
         <span className="flex-1" />
         {invoice.email_status !== 'sent' && (
           <Button variant="outline" className="min-h-9" loading={resend.isPending} onClick={() => resend.mutate(undefined)}>Enviar</Button>
         )}
         <Button variant="outline" className="min-h-9" onClick={() => downloadInvoicePdf(invoice).catch(setError)}><Download className="size-4" /> PDF</Button>
+        {invoice.buyer_type === 'empresa' && (
+          <Button variant="outline" className="min-h-9" onClick={() => downloadTraceabilityPdf(invoice).catch(setError)}><Download className="size-4" /> Trazabilidad</Button>
+        )}
         <DeleteButton iconOnly path={`/invoices/${invoice.id}`} label="Borrar factura"
           confirmText={`¿Borrar la factura ${invoice.invoice_number}? Dejará de verse en la aplicación y su número no se reutilizará.`} />
       </div>

@@ -8,11 +8,11 @@ import CompanyFields, { companyDefaults, companyShape, type CompanyValues } from
 import CompanyForm from '@/components/CompanyForm'
 import { Badge, Button, Card, ErrorMessage, Field, Input, Modal, PageHeader, Select, Spinner, Textarea } from '@/components/ui'
 import {
-  createInvoice, downloadInvoicePdf, previewInvoice, resendInvoice, useApiMutation, useCompanies,
+  createInvoice, downloadInvoicePdf, downloadTraceabilityPdf, previewInvoice, resendInvoice, useApiMutation, useCompanies,
   useInvoiceConfig, useInvoiceTotals, useProducts,
 } from '@/lib/hooks'
 import {
-  INVOICE_TYPES, type Company, type Invoice, type InvoicePayload, type InvoiceTotals, type NewCompanyPayload,
+  BUYER_TYPES, INVOICE_TYPES, type BuyerType, type Company, type Invoice, type InvoicePayload, type InvoiceTotals, type NewCompanyPayload,
 } from '@/lib/types'
 import { blankToNull, cn, todayInput } from '@/lib/utils'
 
@@ -29,6 +29,7 @@ const schema = z.object({
   mode: z.enum(['existing', 'new']),
   company_id: z.string(),
   invoice_type: z.enum(INVOICE_TYPES),
+  buyer_type: z.enum(BUYER_TYPES),
   issue_date: z.string().min(1, 'Obligatorio'),
   operation_date: z.string().min(1, 'Obligatorio'),
   notes: z.string(),
@@ -51,11 +52,37 @@ type Values = z.infer<typeof schema>
 const emptyLine = { product_id: '', description: '', unit: 'kg', quantity: '1', unit_price: '' }
 const COMPANY_KEYS = Object.keys(companyShape(false)) as (keyof CompanyValues)[]
 const hasBilling = (c: Company) => !!(c.billing_name && c.billing_address && c.tax_id)
+// Only VDA receipts tell an individual from a company buyer (a company one is a REAGP receipt)
+const buyerOf = (invoiceType: string, buyerType: BuyerType): BuyerType => (invoiceType === 'VDA' ? buyerType : 'particular')
+const pct = (rate: number | string) => `${Math.round(Number(rate) * 10000) / 100}%`
+const BUYER_LABELS: Record<BuyerType, string> = { particular: 'Particular', empresa: 'Empresa (REAGP)' }
+
+/** Base, VAT, REAGP compensation, IRPF withholding and total: only the lines that apply. */
+function TotalsBreakdown({ totals, emphasis }: { totals?: InvoiceTotals | null; emphasis?: boolean }) {
+  const show = (v?: string) => (totals ? eur(v ?? 0) : '—')
+  const withVat = Number(totals?.vat_rate ?? 0) > 0
+  const reagp = Number(totals?.compensation_rate ?? 0) > 0
+  const detailed = withVat || reagp
+  return (
+    <>
+      {detailed && <p className="flex justify-between"><span>{withVat ? 'Total sin IVA (base imponible)' : 'Base imponible'}</span><b>{show(totals?.taxable_base)}</b></p>}
+      {withVat && <p className="flex justify-between"><span>IVA ({pct(totals!.vat_rate)})</span><b>{show(totals?.vat_amount)}</b></p>}
+      {reagp && <>
+        <p className="flex justify-between"><span>Compensación REAGP ({pct(totals!.compensation_rate)})</span><b>{show(totals?.compensation_amount)}</b></p>
+        <p className="flex justify-between"><span>Retención IRPF ({pct(totals!.withholding_rate)})</span><b>− {show(totals?.withholding_amount)}</b></p>
+      </>}
+      <p className={cn('flex justify-between', emphasis && 'text-base font-bold', detailed && 'mt-1 border-t border-border pt-1')}>
+        <span>{reagp ? 'Total recibo' : withVat ? 'Total con IVA' : 'Total'}</span><b>{show(totals?.total)}</b>
+      </p>
+    </>
+  )
+}
 
 function toPayload(v: Values): InvoicePayload {
   const company = Object.fromEntries(COMPANY_KEYS.map((k) => [k, v[k]])) as CompanyValues
   return {
     invoice_type: v.invoice_type,
+    buyer_type: buyerOf(v.invoice_type, v.buyer_type),
     issue_date: v.issue_date,
     operation_date: v.operation_date,
     company_id: v.mode === 'existing' ? v.company_id : null,
@@ -79,6 +106,7 @@ function Result({ invoice, onNew }: { invoice: Invoice; onNew: () => void }) {
         <CheckCircle2 className="size-8 text-primary" />
         <div>
           <p className="text-xl font-bold">Factura {current.invoice_number}</p>
+          {current.traceability_number && <p className="text-sm">Documento de trazabilidad {current.traceability_number}</p>}
           <p className="text-sm text-muted">{current.customer_name} · {eur(current.totals?.total ?? 0)}</p>
         </div>
       </div>
@@ -92,6 +120,9 @@ function Result({ invoice, onNew }: { invoice: Invoice; onNew: () => void }) {
       <ErrorMessage error={resend.error ?? downloadError} />
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => downloadInvoicePdf(current).catch(setDownloadError)}><Download className="size-4" /> Descargar PDF</Button>
+        {current.buyer_type === 'empresa' && (
+          <Button onClick={() => downloadTraceabilityPdf(current).catch(setDownloadError)}><Download className="size-4" /> Trazabilidad</Button>
+        )}
         {current.email_status !== 'sent' && (
           <Button variant="outline" loading={resend.isPending} onClick={() => resend.mutate(undefined, { onSuccess: setCurrent })}>Enviar por correo</Button>
         )}
@@ -114,19 +145,20 @@ export default function NewInvoicePage() {
   const issue = useApiMutation((data: InvoicePayload) => createInvoice(data))
 
   const defaults = (): Values => ({
-    ...companyDefaults(), customer_status: 'Cliente', mode: 'existing', company_id: '', invoice_type: 'VDA',
+    ...companyDefaults(), customer_status: 'Cliente', mode: 'existing', company_id: '', invoice_type: 'VDA', buyer_type: 'particular',
     issue_date: todayInput(), operation_date: todayInput(), notes: '', lines: [{ ...emptyLine }],
   })
   const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: defaults() })
   const { register, control, handleSubmit, setValue, reset, formState: { errors } } = form
   const { fields, append, remove } = useFieldArray({ control, name: 'lines' })
-  const [mode, invoiceType, lines] = useWatch({ control, name: ['mode', 'invoice_type', 'lines'] })
+  const [mode, invoiceType, buyerType, lines] = useWatch({ control, name: ['mode', 'invoice_type', 'buyer_type', 'lines'] })
+  const buyer = buyerOf(invoiceType, buyerType)
   const companies = useCompanies({ search, page_size: 6 })
 
   // Live amounts from the server, for the lines that already have a valid quantity and price
   const valid = lines.map((l, index) => ({ index, quantity: String(num(l.quantity || '')), unit_price: String(num(l.unit_price || '')) }))
     .filter((l) => positive(lines[l.index].quantity) && nonNegative(lines[l.index].unit_price))
-  const live = useInvoiceTotals(valid.map(({ quantity, unit_price }) => ({ quantity, unit_price })), invoiceType)
+  const live = useInvoiceTotals(valid.map(({ quantity, unit_price }) => ({ quantity, unit_price })), invoiceType, buyer)
   // Series without VAT (e.g. VDA receipts) hide every VAT reference
   const rate = Number(config.data?.vat_rates?.[invoiceType] ?? config.data?.vat_rate ?? 0.1)
   const withVat = rate > 0
@@ -150,7 +182,7 @@ export default function NewInvoicePage() {
     const payload = toPayload(v)
     setReviewTotals(null)
     setReviewing(payload)
-    setReviewTotals(await previewInvoice(payload.lines, payload.invoice_type).catch(() => null))
+    setReviewTotals(await previewInvoice(payload.lines, payload.invoice_type, payload.buyer_type).catch(() => null))
   }
 
   if (issued) {
@@ -186,6 +218,24 @@ export default function NewInvoicePage() {
               )
             })}
           </div>
+          {invoiceType === 'VDA' && (
+            <div className="flex flex-col gap-2">
+              <span className="text-sm font-medium">Recibo a</span>
+              <div className="flex gap-2">
+                {BUYER_TYPES.map((b) => (
+                  <button type="button" key={b} onClick={() => setValue('buyer_type', b)}
+                    className={cn('min-h-11 flex-1 rounded-lg border px-3 text-sm font-medium', buyerType === b ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card')}>
+                    {BUYER_LABELS[b]}
+                  </button>
+                ))}
+              </div>
+              {buyerType === 'empresa' && (
+                <p className="text-xs text-muted">
+                  Recibo recolector REAGP: se suma la compensación del {pct(config.data?.compensation_rate ?? 0.12)} y se resta la retención de IRPF del {pct(config.data?.withholding_rate ?? 0.02)}. Tiene numeración propia para cada empresa, recuadro de firma y documento de trazabilidad. Las cantidades van en {config.data?.weight_unit ?? 'kg'}.
+                </p>
+              )}
+            </div>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Fecha de expedición *" error={errors.issue_date?.message}><Input type="date" {...register('issue_date')} /></Field>
             <Field label="Fecha de operación *" error={errors.operation_date?.message}><Input type="date" {...register('operation_date')} /></Field>
@@ -283,11 +333,7 @@ export default function NewInvoicePage() {
           <Button type="button" variant="outline" onClick={() => append({ ...emptyLine })}><Plus className="size-4" /> Añadir línea</Button>
 
           <div className="ml-auto w-full max-w-xs rounded-lg bg-primary-soft p-3 text-sm" aria-live="polite">
-            {withVat && <>
-              <p className="flex justify-between"><span>Total sin IVA (base imponible)</span><b>{liveTotals ? eur(liveTotals.taxable_base) : '—'}</b></p>
-              <p className="flex justify-between"><span>IVA ({rate * 100}%)</span><b>{liveTotals ? eur(liveTotals.vat_amount) : '—'}</b></p>
-            </>}
-            <p className={withVat ? 'mt-1 flex justify-between border-t border-border pt-1 text-base' : 'flex justify-between text-base'}><span>{withVat ? 'Total con IVA' : 'Total'}</span><b>{liveTotals ? eur(liveTotals.total) : '—'}</b></p>
+            <TotalsBreakdown totals={liveTotals} />
           </div>
 
           <Field label="Notas (aparecen en la factura)"><Textarea {...register('notes')} /></Field>
@@ -305,7 +351,7 @@ export default function NewInvoicePage() {
       {reviewing && (
         <Modal title="Revisa la factura" onClose={() => setReviewing(null)}>
           <div className="flex flex-col gap-4 text-sm">
-            <p><b>{reviewing.invoice_type}</b> · Expedición {reviewing.issue_date} · Operación {reviewing.operation_date}</p>
+            <p><b>{reviewing.invoice_type}{reviewing.buyer_type === 'empresa' ? ' · Recibo recolector REAGP' : ''}</b> · Expedición {reviewing.issue_date} · Operación {reviewing.operation_date}</p>
             <div>
               <p className="font-semibold">{billing.name}</p>
               <p className="text-muted">{billing.taxId} · {billing.address}</p>
@@ -325,12 +371,8 @@ export default function NewInvoicePage() {
               </tbody>
             </table>
             {reviewTotals ? (
-              <div className="ml-auto w-64">
-                {Number(reviewTotals.vat_rate) > 0 && <>
-                  <p className="flex justify-between"><span>Total sin IVA</span><span>{eur(reviewTotals.taxable_base)}</span></p>
-                  <p className="flex justify-between"><span>IVA ({Number(reviewTotals.vat_rate) * 100}%)</span><span>{eur(reviewTotals.vat_amount)}</span></p>
-                </>}
-                <p className="flex justify-between border-t border-border pt-1 text-base font-bold"><span>{Number(reviewTotals.vat_rate) > 0 ? 'Total con IVA' : 'Total'}</span><span>{eur(reviewTotals.total)}</span></p>
+              <div className="ml-auto w-72">
+                <TotalsBreakdown totals={reviewTotals} emphasis />
               </div>
             ) : <Spinner />}
             <ErrorMessage error={issue.error} />

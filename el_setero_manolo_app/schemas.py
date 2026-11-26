@@ -419,9 +419,13 @@ class PreviewLineIn(BaseModel):
 
 
 class InvoicePreviewIn(BaseModel):
-    """Lines to total before confirming; the series decides the VAT rate (default one when omitted)."""
+    """Lines to total before confirming; the series decides the VAT rate (default one when omitted).
+
+    A VDA receipt to a company (`buyer_type` "empresa") also gets the REAGP compensation and withholding.
+    """
 
     invoice_type: e.InvoiceType | None = None
+    buyer_type: e.BuyerType = e.BuyerType.INDIVIDUAL
     lines: list[PreviewLineIn] = Field(min_length=1)
 
 
@@ -453,6 +457,7 @@ class InvoiceCreate(BaseModel):
     """
 
     invoice_type: e.InvoiceType = e.InvoiceType.VDA
+    buyer_type: e.BuyerType = e.BuyerType.INDIVIDUAL  # only VDA: "empresa" issues a REAGP receipt
     issue_date: date | None = None  # fecha de expedición
     operation_date: date | None = None  # fecha de operación
     company_id: uuid.UUID | None = None
@@ -467,6 +472,23 @@ class InvoiceCreate(BaseModel):
             raise ValueError("Indica una empresa existente o los datos de una empresa nueva")
         return self
 
+    @model_validator(mode="after")
+    def _buyer_type_only_for_vda(self):
+        """Only VDA receipts distinguish an individual from a company buyer."""
+        if self.buyer_type != e.BuyerType.INDIVIDUAL and self.invoice_type != e.InvoiceType.VDA:
+            raise ValueError("El comprador empresa (recibo REAGP) solo existe en las facturas VDA")
+        return self
+
+    @model_validator(mode="after")
+    def _reagp_lines_in_weight_unit(self):
+        """A REAGP receipt needs exact weights for its traceability document."""
+        if self.buyer_type != e.BuyerType.COMPANY:
+            return self
+        unit = settings.invoicing.reagp.weight_unit
+        if any(line.unit.strip().lower() != unit for line in self.lines):
+            raise ValueError(f"En un recibo a empresa todas las líneas deben ir en {unit}")
+        return self
+
 
 class InvoiceTotals(BaseModel):
     """Amounts of an invoice."""
@@ -475,6 +497,10 @@ class InvoiceTotals(BaseModel):
     taxable_base: Decimal
     vat_rate: Decimal
     vat_amount: Decimal
+    compensation_rate: Decimal = Decimal("0")  # REAGP flat-rate compensation (added)
+    compensation_amount: Decimal = Decimal("0")
+    withholding_rate: Decimal = Decimal("0")  # IRPF withholding (subtracted)
+    withholding_amount: Decimal = Decimal("0")
     total: Decimal
 
 
@@ -484,6 +510,9 @@ class InvoiceConfig(BaseModel):
     enabled_types: list[e.InvoiceType]
     vat_rate: Decimal  # default rate
     vat_rates: dict[e.InvoiceType, Decimal]  # rate of each series (0 = no VAT)
+    compensation_rate: Decimal  # REAGP receipts (VDA to a company)
+    withholding_rate: Decimal
+    weight_unit: str  # unit every line of a REAGP receipt must use
 
 
 class InvoiceLineOut(ORMModel):
@@ -492,6 +521,7 @@ class InvoiceLineOut(ORMModel):
     id: uuid.UUID
     product_id: uuid.UUID | None
     product_name: str | None
+    species: str | None
     description: str
     unit: str
     quantity: Decimal
@@ -504,6 +534,7 @@ class InvoiceOut(ORMModel):
 
     id: uuid.UUID
     invoice_number: str | None
+    traceability_number: str | None
     invoice_type: e.InvoiceType
     issue_date: date | None
     operation_date: date | None
@@ -512,6 +543,9 @@ class InvoiceOut(ORMModel):
     customer_name: str | None
     customer_tax_id: str | None
     customer_address: str | None
+    buyer_type: e.BuyerType | None
+    compensation_rate: Decimal | None
+    withholding_rate: Decimal | None
     notes: str | None
     email_status: e.EmailStatus
     email_recipient: str | None

@@ -121,6 +121,7 @@ def issuer(monkeypatch):
     monkeypatch.setitem(data, "name", "Manuel Test Titular")
     monkeypatch.setitem(data, "tax_id", "VDA00000000X")
     monkeypatch.setitem(data, "address", "Parauta (España)")
+    monkeypatch.setitem(data, "home_address", "Calle Prueba 1, Cádiz")
 
 
 @pytest.fixture

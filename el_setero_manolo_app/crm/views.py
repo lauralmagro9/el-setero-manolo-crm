@@ -101,6 +101,53 @@ SELECT
         ELSE 'emitida'
     END AS status
 FROM (
+    -- Total = base + VAT + REAGP compensation - IRPF withholding (on base + compensation)
+    SELECT
+        c.invoice_id, c.order_id, c.customer_name, c.invoice_number, c.issue_date, c.due_date,
+        c.stored_status, c.total_before_tax,
+        ROUND(c.total_with_vat + c.compensation_amount
+              - ROUND((c.total_before_tax + c.compensation_amount) * c.withholding_rate, 2), 2) AS total_amount,
+        c.paid_amount
+    FROM (
+        SELECT a.*, ROUND(a.total_before_tax * a.compensation_rate, 2) AS compensation_amount
+        FROM (
+            SELECT
+                i.id AS invoice_id,
+                i.order_id,
+                COALESCE(i.customer_name, (SELECT c.name FROM orders o JOIN company c ON c.id = o.company_id
+                  WHERE o.id = i.order_id)) AS customer_name,
+                i.invoice_number,
+                i.issue_date,
+                i.due_date,
+                i.status AS stored_status,
+                COALESCE(i.compensation_rate, 0) AS compensation_rate,
+                COALESCE(i.withholding_rate, 0) AS withholding_rate,
+                (SELECT ROUND(COALESCE(SUM(t.quantity * t.unit_price), 0), 2) FROM invoice_item t
+                  WHERE t.invoice_id = i.id AND t.deleted_at IS NULL) AS total_before_tax,
+                (SELECT ROUND(COALESCE(SUM(t.quantity * t.unit_price * (1 + t.tax_rate)), 0), 2) FROM invoice_item t
+                  WHERE t.invoice_id = i.id AND t.deleted_at IS NULL) AS total_with_vat,
+                (SELECT ROUND(COALESCE(SUM(y.amount), 0), 2) FROM payment y
+                  WHERE y.invoice_id = i.id AND y.deleted_at IS NULL) AS paid_amount
+            FROM invoice i
+            WHERE i.deleted_at IS NULL
+        ) a
+    ) c
+) b
+"""
+
+# Frozen copy for the migrations older than the REAGP columns: never change it
+INVOICE_BALANCE_BEFORE_REAGP = """
+CREATE VIEW invoice_balance AS
+SELECT
+    b.*,
+    ROUND(b.total_amount - b.paid_amount, 2) AS outstanding_amount,
+    CASE
+        WHEN b.stored_status IN ('borrador', 'anulada') THEN b.stored_status
+        WHEN b.paid_amount >= b.total_amount THEN 'pagada'
+        WHEN b.due_date IS NOT NULL AND b.due_date < CURRENT_DATE THEN 'vencida'
+        ELSE 'emitida'
+    END AS status
+FROM (
     SELECT
         i.id AS invoice_id,
         i.order_id,

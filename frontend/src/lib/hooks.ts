@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { api, apiBlob, qs } from './api'
 import type {
   Alert, Article, ArticleStatus, Company, CompanyDetail, Contact, CustomerStatus, Dashboard, Interaction, Invoice,
-  InvoiceConfig, InvoicePayload, InvoiceTotals, InvoiceType, Order, OrderAgentRun, OrderDraft, Page, PreviewLinePayload, Product, VoiceMemo,
+  BuyerType, InvoiceConfig, InvoicePayload, InvoiceTotals, InvoiceType, Order, OrderAgentRun, OrderDraft, Page, PreviewLinePayload, Product, VoiceMemo,
 } from './types'
 
 export function useDashboard() {
@@ -155,11 +155,11 @@ export function useDebounced<T>(value: T, delay = 350): T {
 }
 
 /** Amounts computed by the server for some lines (the same calculation that is saved). */
-export function useInvoiceTotals(lines: PreviewLinePayload[], invoiceType?: InvoiceType) {
+export function useInvoiceTotals(lines: PreviewLinePayload[], invoiceType?: InvoiceType, buyerType?: BuyerType) {
   const debounced = useDebounced(lines)
   return useQuery({
-    queryKey: ['invoice-totals', invoiceType, debounced],
-    queryFn: () => previewInvoice(debounced, invoiceType),
+    queryKey: ['invoice-totals', invoiceType, buyerType, debounced],
+    queryFn: () => previewInvoice(debounced, invoiceType, buyerType),
     enabled: debounced.length > 0,
     placeholderData: keepPreviousData,
   })
@@ -175,8 +175,8 @@ export function useInvoices(filters: InvoiceFilters) {
   })
 }
 
-export const previewInvoice = (lines: PreviewLinePayload[], invoice_type?: InvoiceType) =>
-  api<InvoiceTotals>('/invoices/preview', { method: 'POST', json: { lines, invoice_type } })
+export const previewInvoice = (lines: PreviewLinePayload[], invoice_type?: InvoiceType, buyer_type?: BuyerType) =>
+  api<InvoiceTotals>('/invoices/preview', { method: 'POST', json: { lines, invoice_type, buyer_type } })
 
 export const createInvoice = (data: InvoicePayload) =>
   api<Invoice>('/invoices', { method: 'POST', json: data })
@@ -184,15 +184,22 @@ export const createInvoice = (data: InvoicePayload) =>
 export const resendInvoice = (id: string) => api<Invoice>(`/invoices/${id}/send`, { method: 'POST' })
 
 /** Download the PDF of an invoice (the API needs the token, so a plain link would not work). */
-export async function downloadInvoicePdf(invoice: Invoice) {
-  const blob = await apiBlob(`/invoices/${invoice.id}/pdf`)
+async function downloadFile(path: string, filename: string) {
+  const blob = await apiBlob(path)
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = `${invoice.invoice_number ?? 'factura'}.pdf`
+  link.download = filename
   link.click()
   URL.revokeObjectURL(url)
 }
+
+export const downloadInvoicePdf = (invoice: Invoice) =>
+  downloadFile(`/invoices/${invoice.id}/pdf`, `${invoice.invoice_number ?? 'factura'}.pdf`)
+
+/** Traceability document of a REAGP receipt (VDA to a company). */
+export const downloadTraceabilityPdf = (invoice: Invoice) =>
+  downloadFile(`/invoices/${invoice.id}/traceability`, `Trazabilidad-${invoice.traceability_number}.pdf`)
 
 /** City, province and country found in an address (all null when it cannot be resolved). */
 export const parseAddress = (q: string) =>
