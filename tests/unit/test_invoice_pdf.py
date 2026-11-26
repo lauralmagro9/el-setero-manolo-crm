@@ -48,7 +48,7 @@ class TestRenderInvoicePdf:
     def test_1_contains_the_spec_content(self, issuer):
         """A VDA receipt has number, title, parties, line and total, and no mention of invoice or VAT."""
         text = pdf_text(render_invoice_pdf(build_invoice()))
-        for expected in ("VDA-2026-0001", "Recibo Venta Directa", "Manuel Test Titular", "VDA00000000X",
+        for expected in ("VDA-2026-0001", "Recibo Venta Directa", "Manuel Test Titular", "VDA-00000000X",
                          "Pedro Pérez García", "12345678Z", "Calle Mayor 1", "Boletus edulis",
                          "Boletus frescos de calidad extra", "10 kg", "Fecha de expedición: 11/11/2026",
                          "Fecha de operación: 05/11/2026", "20,00 €", "Total 200,00 €"):
@@ -93,7 +93,7 @@ class TestRenderInvoicePdf:
         """The company receipt shows the NIF only; the individual one keeps the whole code."""
         company = pdf_text(render_invoice_pdf(build_invoice(reagp=True)))
         assert "NIF: 00000000X" in company and "VDA00000000X" not in company
-        assert "VDA00000000X" in pdf_text(render_invoice_pdf(build_invoice()))
+        assert "VDA-00000000X" in pdf_text(render_invoice_pdf(build_invoice()))
 
 
 class TestRenderTraceabilityPdf:
@@ -106,7 +106,7 @@ class TestRenderTraceabilityPdf:
         invoice.traceability_number = "VDA-2026-0001"
         invoice.items[0].quantity = Decimal("10.250")
         text = pdf_text(render_traceability_pdf(invoice))
-        for expected in ("DOCUMENTO DE TRAZABILIDAD", "VDA00000000X", "Manuel Test Titular", "Pedro Pérez García",
+        for expected in ("DOCUMENTO DE TRAZABILIDAD", "VDA-00000000X", "Manuel Test Titular", "Pedro Pérez García",
                          "12345678Z", "05/11/2026", "Boletus edulis Bull.", "Nº: VDA-2026-0001",
                          "10,25 kg", "Recibo asociado Nº: REAGP-E001-2026-0001"):
             assert expected in text, expected

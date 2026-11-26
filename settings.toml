@@ -44,6 +44,8 @@ signature_file = ""
 home_address_label = "Dirección"
 home_address = ""
 sale_code_prefix = "VDA"
+# Printed between the prefix and the NIF (VDA-12345678Z), however ISSUER_TAX_ID is written
+sale_code_separator = "-"
 sale_code_label = "Código de venta directa"
 signature_label = "Firma del titular de la explotación"
 

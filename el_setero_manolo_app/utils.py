@@ -119,6 +119,12 @@ def strip_sale_code(tax_id: str, prefix: str) -> str:
     return tax_id
 
 
+def format_sale_code(tax_id: str, prefix: str, separator: str) -> str:
+    """Return a direct-sale code as <prefix><separator><NIF>; a tax id without the prefix stays as is."""
+    nif = strip_sale_code(tax_id, prefix)
+    return tax_id if nif == tax_id else f"{prefix}{separator}{nif}"
+
+
 def format_money(value: Decimal | float, symbol: str = "€") -> str:
     """Format an amount the Spanish way: 1.234,50 €."""
     text = f"{Decimal(value):,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")

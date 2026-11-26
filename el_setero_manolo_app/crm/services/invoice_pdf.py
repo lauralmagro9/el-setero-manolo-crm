@@ -13,7 +13,9 @@ from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Tabl
 
 from ... import models as m
 from ...config import PROJECT_ROOT, settings
-from ...utils import format_money, format_quantity, stored_invoice_amounts, strip_sale_code
+from ...utils import (
+    format_money, format_quantity, format_sale_code, stored_invoice_amounts, strip_sale_code,
+)
 
 GREY = colors.HexColor("#555555")
 LIGHT = colors.HexColor("#EFEFEF")
@@ -65,6 +67,12 @@ def _signature_box(width: float, st: dict) -> Table:
         ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
     ]))
     return box
+
+
+def _sale_code() -> str:
+    """The holder's direct-sale code as printed on the documents."""
+    issuer = settings.issuer
+    return format_sale_code(issuer.tax_id, issuer.sale_code_prefix, issuer.sale_code_separator)
 
 
 def _frame_width() -> float:
@@ -150,7 +158,7 @@ def render_invoice_pdf(invoice: m.Invoice) -> bytes:
     story += _parties(invoice, [
         holder,
         Paragraph(escape(issuer.name), st["bold"]),
-        _labelled("NIF", tax_id, st) if reagp else Paragraph(escape(tax_id), st["bold"]),
+        _labelled("NIF", tax_id, st) if reagp else Paragraph(escape(_sale_code()), st["bold"]),
         address,
         _labelled("Fecha de expedición", issue_date, st),
         _labelled("Fecha de operación", _date(invoice.operation_date) or issue_date, st),
@@ -211,7 +219,7 @@ def render_traceability_pdf(invoice: m.Invoice) -> bytes:
     story = _header(reagp.traceability_title, [f"Nº: {invoice.traceability_number or ''}",
                                               f"Recibo asociado Nº: {invoice.invoice_number or ''}"], st)
     story += _parties(invoice, [
-        _labelled(issuer.sale_code_label, issuer.tax_id, st),
+        _labelled(issuer.sale_code_label, _sale_code(), st),
         Paragraph(escape(issuer.holder_label) + ":", st["base"]),
         Paragraph(escape(issuer.name), st["bold"]),
         _labelled("NIF", strip_sale_code(issuer.tax_id, issuer.sale_code_prefix), st),

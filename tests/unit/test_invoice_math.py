@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from el_setero_manolo_app.utils import calculate_invoice_amounts, calculate_totals, format_money, format_quantity, round_money, strip_sale_code
+from el_setero_manolo_app.utils import calculate_invoice_amounts, calculate_totals, format_money, format_quantity, format_sale_code, round_money, strip_sale_code
 
 
 class TestCalculateTotals:
@@ -63,6 +63,16 @@ class TestStripSaleCode:
         """"VDA12345678Z" and "VDA-12345678Z" give the NIF; a plain NIF stays."""
         for code in ("VDA12345678Z", "VDA-12345678Z", "12345678Z"):
             assert strip_sale_code(code, "VDA") == "12345678Z"
+
+
+class TestFormatSaleCode:
+    """Tests for format_sale_code."""
+
+    def test_0_prefix_and_nif_are_separated(self):
+        """With or without separator in the configured value the result is VDA-NIF; a plain NIF stays."""
+        for code in ("VDA12345678Z", "VDA-12345678Z", "VDA 12345678Z"):
+            assert format_sale_code(code, "VDA", "-") == "VDA-12345678Z"
+        assert format_sale_code("12345678Z", "VDA", "-") == "12345678Z"
 
 
 class TestFormatting:
