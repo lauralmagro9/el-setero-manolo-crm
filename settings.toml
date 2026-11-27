@@ -54,14 +54,20 @@ signature_label = "Firma del titular de la explotación"
 vat_rate = 0.10
 # Series that can be issued today; the others exist in the database but are not offered yet
 enabled_types = ["VDA"]
-# Number format: <prefix>-<year>-<sequence>, one sequence per series and year
+# One sequence per series and year, with these many digits; the format of each series is below
 sequence_digits = 4
+# Used by the series not listed in [invoicing.number_formats]
+number_format = "{prefix}-{year}-{sequence}"
 
 # Number prefix and title of each series (key = value of InvoiceType)
 [invoicing.series]
 VDA = "VDA"
 Agrario = "AGR"
 Empresa = "EMP"
+
+# VDA2026-0001: individual receipts and the traceability documents of company receipts share this sequence
+[invoicing.number_formats]
+VDA = "{prefix}{year}-{sequence}"
 
 # VAT of each series (key = value of InvoiceType). 0 = no VAT: the document shows no VAT column or lines
 [invoicing.vat_rates]
@@ -80,11 +86,10 @@ Empresa = "Factura"
 title = "RECIBO RECOLECTOR REAGP"
 compensation_rate = 0.12
 withholding_rate = 0.02
-# Each company has its own series: <number_prefix>-<company key>-<year>-<sequence>, e.g. REAGP-E001-2026-0001.
-# The company key is assigned on its first REAGP receipt and never changes.
-number_prefix = "REAGP"
-company_key_prefix = "E"
-company_key_digits = 3
+# Each company has its own letter, assigned on its first REAGP receipt: A, B ... Z, then AA, BB ... ZZ, AAA...
+# Its receipts are numbered <letter>-<sequence> (A-0001); the sequence never restarts, so no number repeats.
+company_letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+number_format = "{key}-{sequence}"
 # Lines of a REAGP receipt must be weighed in this unit (the traceability document states the exact weight)
 weight_unit = "kg"
 operation_place_label = "Lugar de la operación"

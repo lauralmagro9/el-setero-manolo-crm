@@ -26,7 +26,7 @@ def invoice_config():
 @router.post("/preview", response_model=s.InvoiceTotals)
 def preview(data: s.InvoicePreviewIn):
     """Compute amounts, VAT, REAGP compensation/withholding and total of some lines without saving."""
-    return svc.preview_totals(data.lines, data.invoice_type, data.buyer_type)
+    return svc.preview_totals(data.lines, data.invoice_type, data.reagp)
 
 
 @router.get("", response_model=s.Page[s.InvoiceOut])

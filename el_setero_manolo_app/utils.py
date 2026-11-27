@@ -125,6 +125,12 @@ def format_sale_code(tax_id: str, prefix: str, separator: str) -> str:
     return tax_id if nif == tax_id else f"{prefix}{separator}{nif}"
 
 
+def series_letters(number: int, alphabet: str) -> str:
+    """Return the letters of the n-th series (from 1): A..Z, then AA, BB..ZZ, then AAA..."""
+    repeats, index = divmod(number - 1, len(alphabet))
+    return alphabet[index] * (repeats + 1)
+
+
 def format_money(value: Decimal | float, symbol: str = "€") -> str:
     """Format an amount the Spanish way: 1.234,50 €."""
     text = f"{Decimal(value):,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")

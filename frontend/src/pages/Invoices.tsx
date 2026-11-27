@@ -20,10 +20,10 @@ function Row({ invoice }: { invoice: Invoice }) {
         <span className="font-semibold">{invoice.invoice_number}</span>
         <span className="font-semibold">{eur(invoice.totals?.total ?? 0)}</span>
       </div>
-      <p className="text-sm">{invoice.customer_name} <span className="text-muted">· {invoice.issue_date && formatDate(invoice.issue_date)}</span></p>
+      <p className="text-sm">{invoice.customer_name ?? 'Particular'} <span className="text-muted">· {invoice.issue_date && formatDate(invoice.issue_date)}</span></p>
       <div className="flex flex-wrap items-center gap-2">
         <Badge>{invoice.invoice_type}</Badge>
-        {invoice.buyer_type === 'empresa' && <Badge>REAGP</Badge>}
+        {Number(invoice.compensation_rate ?? 0) > 0 && <Badge>REAGP</Badge>}
         {invoice.traceability_number && <span className="text-xs text-muted">Trazabilidad {invoice.traceability_number}</span>}
         <Badge tone={emailTone[invoice.email_status]}>{emailLabel[invoice.email_status]}</Badge>
         <span className="flex-1" />
@@ -31,7 +31,7 @@ function Row({ invoice }: { invoice: Invoice }) {
           <Button variant="outline" className="min-h-9" loading={resend.isPending} onClick={() => resend.mutate(undefined)}>Enviar</Button>
         )}
         <Button variant="outline" className="min-h-9" onClick={() => downloadInvoicePdf(invoice).catch(setError)}><Download className="size-4" /> PDF</Button>
-        {invoice.buyer_type === 'empresa' && (
+        {invoice.traceability_number && (
           <Button variant="outline" className="min-h-9" onClick={() => downloadTraceabilityPdf(invoice).catch(setError)}><Download className="size-4" /> Trazabilidad</Button>
         )}
         <DeleteButton iconOnly path={`/invoices/${invoice.id}`} label="Borrar factura"

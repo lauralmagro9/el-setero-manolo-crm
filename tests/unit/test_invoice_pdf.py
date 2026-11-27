@@ -11,7 +11,7 @@ from el_setero_manolo_app import models as m
 from el_setero_manolo_app.crm.services.invoice_pdf import render_invoice_pdf, render_traceability_pdf
 
 
-def build_invoice(number="VDA-2026-0001", invoice_type=e.InvoiceType.VDA, tax_rate="0", reagp=False) -> m.Invoice:
+def build_invoice(number="VDA2026-0001", invoice_type=e.InvoiceType.VDA, tax_rate="0", reagp=False) -> m.Invoice:
     """Return an in-memory invoice with one line (10 kg of boletus at 20 EUR/kg, VDA without VAT by default).
 
     With `reagp` it is a VDA receipt to a company: 12 % compensation and 2 % IRPF withholding.
@@ -48,7 +48,7 @@ class TestRenderInvoicePdf:
     def test_1_contains_the_spec_content(self, issuer):
         """A VDA receipt has number, title, parties, line and total, and no mention of invoice or VAT."""
         text = pdf_text(render_invoice_pdf(build_invoice()))
-        for expected in ("VDA-2026-0001", "Recibo Venta Directa", "Manuel Test Titular", "VDA-00000000X",
+        for expected in ("VDA2026-0001", "Recibo Venta Directa", "Manuel Test Titular", "VDA-00000000X",
                          "Pedro Pérez García", "12345678Z", "Calle Mayor 1", "Boletus edulis",
                          "Boletus frescos de calidad extra", "10 kg", "Fecha de expedición: 11/11/2026",
                          "Fecha de operación: 05/11/2026", "20,00 €", "Total 200,00 €"):
@@ -101,14 +101,14 @@ class TestRenderTraceabilityPdf:
 
     def test_0_content_without_prices(self, issuer):
         """It has its number, sale code, parties, date, species and weight; no prices, total, signature or municipality."""
-        invoice = build_invoice("REAGP-E001-2026-0001", reagp=True)
+        invoice = build_invoice("A-0001", reagp=True)
         invoice.items[0].species = "Boletus edulis Bull."
-        invoice.traceability_number = "VDA-2026-0001"
+        invoice.traceability_number = "VDA2026-0001"
         invoice.items[0].quantity = Decimal("10.250")
         text = pdf_text(render_traceability_pdf(invoice))
         for expected in ("DOCUMENTO DE TRAZABILIDAD", "VDA-00000000X", "Manuel Test Titular", "Pedro Pérez García",
-                         "12345678Z", "05/11/2026", "Boletus edulis Bull.", "Nº: VDA-2026-0001",
-                         "10,25 kg", "Recibo asociado Nº: REAGP-E001-2026-0001"):
+                         "12345678Z", "05/11/2026", "Boletus edulis Bull.", "Nº: VDA2026-0001",
+                         "10,25 kg", "Recibo asociado Nº: A-0001"):
             assert expected in text, expected
         for absent in ("€", "PRECIO", "IVA", "IRPF", "Peso total", "Firma", "Municipio"):
             assert absent not in text, absent
@@ -130,3 +130,15 @@ class TestReagpSellerBlock:
         assert "Agricultor titular de la explotación" in text
         assert "Dirección de la explotación: Parauta (España)" in text
         assert "Lugar de la operación" not in text and "Calle Prueba" not in text
+
+class TestTicketPdf:
+    """Tests for the VDA ticket to an individual."""
+
+    def test_0_no_customer_block(self, issuer):
+        """Same receipt without the customer's fiscal data."""
+        invoice = build_invoice()
+        invoice.customer_name = invoice.customer_tax_id = invoice.customer_address = None
+        text = pdf_text(render_invoice_pdf(invoice))
+        assert "Recibo Venta Directa" in text and "Total 200,00 €" in text
+        for absent in ("Cliente", "NIF/CIF"):
+            assert absent not in text, absent

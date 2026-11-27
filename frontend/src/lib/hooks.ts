@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { api, apiBlob, qs } from './api'
 import type {
   Alert, Article, ArticleStatus, Company, CompanyDetail, Contact, CustomerStatus, Dashboard, Interaction, Invoice,
-  BuyerType, InvoiceConfig, InvoicePayload, InvoiceTotals, InvoiceType, Order, OrderAgentRun, OrderDraft, Page, PreviewLinePayload, Product, VoiceMemo,
+  InvoiceConfig, InvoicePayload, InvoiceTotals, InvoiceType, Order, OrderAgentRun, OrderDraft, Page, PreviewLinePayload, Product, VoiceMemo,
 } from './types'
 
 export function useDashboard() {
@@ -155,11 +155,11 @@ export function useDebounced<T>(value: T, delay = 350): T {
 }
 
 /** Amounts computed by the server for some lines (the same calculation that is saved). */
-export function useInvoiceTotals(lines: PreviewLinePayload[], invoiceType?: InvoiceType, buyerType?: BuyerType) {
+export function useInvoiceTotals(lines: PreviewLinePayload[], invoiceType?: InvoiceType, reagp?: boolean) {
   const debounced = useDebounced(lines)
   return useQuery({
-    queryKey: ['invoice-totals', invoiceType, buyerType, debounced],
-    queryFn: () => previewInvoice(debounced, invoiceType, buyerType),
+    queryKey: ['invoice-totals', invoiceType, reagp, debounced],
+    queryFn: () => previewInvoice(debounced, invoiceType, reagp),
     enabled: debounced.length > 0,
     placeholderData: keepPreviousData,
   })
@@ -175,8 +175,8 @@ export function useInvoices(filters: InvoiceFilters) {
   })
 }
 
-export const previewInvoice = (lines: PreviewLinePayload[], invoice_type?: InvoiceType, buyer_type?: BuyerType) =>
-  api<InvoiceTotals>('/invoices/preview', { method: 'POST', json: { lines, invoice_type, buyer_type } })
+export const previewInvoice = (lines: PreviewLinePayload[], invoice_type?: InvoiceType, reagp?: boolean) =>
+  api<InvoiceTotals>('/invoices/preview', { method: 'POST', json: { lines, invoice_type, reagp } })
 
 export const createInvoice = (data: InvoicePayload) =>
   api<Invoice>('/invoices', { method: 'POST', json: data })

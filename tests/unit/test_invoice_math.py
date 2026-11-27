@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from el_setero_manolo_app.utils import calculate_invoice_amounts, calculate_totals, format_money, format_quantity, format_sale_code, round_money, strip_sale_code
+from el_setero_manolo_app.utils import calculate_invoice_amounts, calculate_totals, format_money, format_quantity, format_sale_code, round_money, series_letters, strip_sale_code
 
 
 class TestCalculateTotals:
@@ -73,6 +73,15 @@ class TestFormatSaleCode:
         for code in ("VDA12345678Z", "VDA-12345678Z", "VDA 12345678Z"):
             assert format_sale_code(code, "VDA", "-") == "VDA-12345678Z"
         assert format_sale_code("12345678Z", "VDA", "-") == "12345678Z"
+
+
+class TestSeriesLetters:
+    """Tests for series_letters."""
+
+    def test_0_letters_repeat_after_z(self):
+        """A, B ... Z, then AA, BB ... and AAA."""
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        assert [series_letters(n, alphabet) for n in (1, 2, 26, 27, 28, 53)] == ["A", "B", "Z", "AA", "BB", "AAA"]
 
 
 class TestFormatting:

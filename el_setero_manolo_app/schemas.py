@@ -421,11 +421,11 @@ class PreviewLineIn(BaseModel):
 class InvoicePreviewIn(BaseModel):
     """Lines to total before confirming; the series decides the VAT rate (default one when omitted).
 
-    A VDA receipt to a company (`buyer_type` "empresa") also gets the REAGP compensation and withholding.
+    A REAGP receipt (`reagp`) also gets the compensation and the withholding.
     """
 
     invoice_type: e.InvoiceType | None = None
-    buyer_type: e.BuyerType = e.BuyerType.INDIVIDUAL
+    reagp: bool = False
     lines: list[PreviewLineIn] = Field(min_length=1)
 
 
@@ -452,12 +452,16 @@ class NewInvoiceCompany(CompanyIn):
 class InvoiceCreate(BaseModel):
     """Everything needed to issue an invoice.
 
-    The invoice belongs to a single company: either an existing one (`company_id`, whose billing
-    data is copied into the invoice) or a new one (`new_company`). Dates default to today.
+    A receipt to a company belongs to a single one: either existing (`company_id`, whose billing
+    data is copied into the invoice) or new (`new_company`). A VDA receipt to an individual
+    (`buyer_type` "particular") is a plain ticket: no company and no customer data.
+    A REAGP receipt (`reagp`) is always to a company. Dates default to today.
     """
 
     invoice_type: e.InvoiceType = e.InvoiceType.VDA
-    buyer_type: e.BuyerType = e.BuyerType.INDIVIDUAL  # only VDA: "empresa" issues a REAGP receipt
+    buyer_type: e.BuyerType = e.BuyerType.COMPANY  # "particular": VDA ticket without customer
+    reagp: bool = False  # VDA series only: REAGP receipt (compensation and withholding)
+    traceability: bool = True  # only REAGP receipts: also issue their traceability document
     issue_date: date | None = None  # fecha de expedición
     operation_date: date | None = None  # fecha de operación
     company_id: uuid.UUID | None = None
@@ -466,27 +470,33 @@ class InvoiceCreate(BaseModel):
     lines: list[InvoiceLineIn] = Field(min_length=1)
 
     @model_validator(mode="after")
-    def _exactly_one_company(self):
-        """Choose an existing company or create a new one, not both and not neither."""
-        if (self.company_id is None) == (self.new_company is None):
+    def _company_matches_the_buyer(self):
+        """A company buyer needs exactly one company (existing or new); an individual none."""
+        if self.buyer_type == e.BuyerType.INDIVIDUAL:
+            if self.company_id or self.new_company:
+                raise ValueError("Un recibo a particular no lleva empresa")
+        elif (self.company_id is None) == (self.new_company is None):
             raise ValueError("Indica una empresa existente o los datos de una empresa nueva")
         return self
 
     @model_validator(mode="after")
-    def _buyer_type_only_for_vda(self):
-        """Only VDA receipts distinguish an individual from a company buyer."""
-        if self.buyer_type != e.BuyerType.INDIVIDUAL and self.invoice_type != e.InvoiceType.VDA:
-            raise ValueError("El comprador empresa (recibo REAGP) solo existe en las facturas VDA")
+    def _only_vda_has_tickets_and_reagp(self):
+        """Tickets to individuals and REAGP receipts exist only in the VDA series."""
+        individual = self.buyer_type == e.BuyerType.INDIVIDUAL
+        if self.invoice_type != e.InvoiceType.VDA and (self.reagp or individual):
+            raise ValueError("El recibo a particular y el REAGP solo existen en la serie VDA")
+        if self.reagp and individual:
+            raise ValueError("El recibo REAGP es siempre a una empresa")
         return self
 
     @model_validator(mode="after")
     def _reagp_lines_in_weight_unit(self):
-        """A REAGP receipt needs exact weights for its traceability document."""
-        if self.buyer_type != e.BuyerType.COMPANY:
+        """A REAGP receipt with traceability needs exact weights for that document."""
+        if not (self.reagp and self.traceability):
             return self
         unit = settings.invoicing.reagp.weight_unit
         if any(line.unit.strip().lower() != unit for line in self.lines):
-            raise ValueError(f"En un recibo a empresa todas las líneas deben ir en {unit}")
+            raise ValueError(f"En un recibo REAGP con trazabilidad todas las líneas deben ir en {unit}")
         return self
 
 

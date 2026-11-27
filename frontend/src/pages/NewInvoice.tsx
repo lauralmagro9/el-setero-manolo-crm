@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom'
 import { z } from 'zod'
 import CompanyFields, { companyDefaults, companyShape, type CompanyValues } from '@/components/CompanyFields'
 import CompanyForm from '@/components/CompanyForm'
-import { Badge, Button, Card, ErrorMessage, Field, Input, Modal, PageHeader, Select, Spinner, Textarea } from '@/components/ui'
+import { Button, Card, ErrorMessage, Field, Input, Modal, PageHeader, Select, Spinner, Textarea } from '@/components/ui'
 import {
   createInvoice, downloadInvoicePdf, downloadTraceabilityPdf, previewInvoice, resendInvoice, useApiMutation, useCompanies,
   useInvoiceConfig, useInvoiceTotals, useProducts,
@@ -30,6 +30,8 @@ const schema = z.object({
   company_id: z.string(),
   invoice_type: z.enum(INVOICE_TYPES),
   buyer_type: z.enum(BUYER_TYPES),
+  reagp: z.boolean(),
+  traceability: z.boolean(),
   issue_date: z.string().min(1, 'Obligatorio'),
   operation_date: z.string().min(1, 'Obligatorio'),
   notes: z.string(),
@@ -41,6 +43,7 @@ const schema = z.object({
     unit_price: z.string().refine(nonNegative, 'Precio no válido'),
   })).min(1),
 }).superRefine((v, ctx) => {
+  if (v.buyer_type === 'particular') return // a ticket has no customer
   if (v.mode === 'existing' && !v.company_id) ctx.addIssue({ code: 'custom', path: ['company_id'], message: 'Elige un cliente' })
   if (v.mode === 'new') {
     const result = newCompanySchema.safeParse(v)
@@ -52,10 +55,13 @@ type Values = z.infer<typeof schema>
 const emptyLine = { product_id: '', description: '', unit: 'kg', quantity: '1', unit_price: '' }
 const COMPANY_KEYS = Object.keys(companyShape(false)) as (keyof CompanyValues)[]
 const hasBilling = (c: Company) => !!(c.billing_name && c.billing_address && c.tax_id)
-// Only VDA receipts tell an individual from a company buyer (a company one is a REAGP receipt)
-const buyerOf = (invoiceType: string, buyerType: BuyerType): BuyerType => (invoiceType === 'VDA' ? buyerType : 'particular')
 const pct = (rate: number | string) => `${Math.round(Number(rate) * 10000) / 100}%`
-const BUYER_LABELS: Record<BuyerType, string> = { particular: 'Particular', empresa: 'Empresa (REAGP)' }
+/** Name of a kind of receipt, as shown on the second screen and in the review. */
+const receiptLabel = (reagp: boolean, buyer: BuyerType, traceability: boolean) => (reagp
+  ? `Recibo REAGP ${traceability ? 'con' : 'sin'} trazabilidad`
+  : `Recibo VDA · ${buyer === 'empresa' ? 'Empresa' : 'Particular'}`)
+const choice = (selected: boolean) => cn('min-h-11 flex-1 rounded-lg border px-3 text-sm font-medium',
+  selected ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card')
 
 /** Base, VAT, REAGP compensation, IRPF withholding and total: only the lines that apply. */
 function TotalsBreakdown({ totals, emphasis }: { totals?: InvoiceTotals | null; emphasis?: boolean }) {
@@ -82,11 +88,13 @@ function toPayload(v: Values): InvoicePayload {
   const company = Object.fromEntries(COMPANY_KEYS.map((k) => [k, v[k]])) as CompanyValues
   return {
     invoice_type: v.invoice_type,
-    buyer_type: buyerOf(v.invoice_type, v.buyer_type),
+    buyer_type: v.buyer_type,
+    reagp: v.reagp,
+    traceability: v.reagp && v.traceability,
     issue_date: v.issue_date,
     operation_date: v.operation_date,
-    company_id: v.mode === 'existing' ? v.company_id : null,
-    new_company: v.mode === 'new' ? (blankToNull(company) as unknown as NewCompanyPayload) : null,
+    company_id: v.buyer_type === 'empresa' && v.mode === 'existing' ? v.company_id : null,
+    new_company: v.buyer_type === 'empresa' && v.mode === 'new' ? (blankToNull(company) as unknown as NewCompanyPayload) : null,
     notes: v.notes || null,
     lines: v.lines.map((l) => ({
       product_id: l.product_id, description: l.description, unit: l.unit,
@@ -107,7 +115,7 @@ function Result({ invoice, onNew }: { invoice: Invoice; onNew: () => void }) {
         <div>
           <p className="text-xl font-bold">Factura {current.invoice_number}</p>
           {current.traceability_number && <p className="text-sm">Documento de trazabilidad {current.traceability_number}</p>}
-          <p className="text-sm text-muted">{current.customer_name} · {eur(current.totals?.total ?? 0)}</p>
+          <p className="text-sm text-muted">{current.customer_name ?? 'Particular'} · {eur(current.totals?.total ?? 0)}</p>
         </div>
       </div>
       {current.email_status === 'sent' && <p className="text-sm">Enviada por correo a {current.email_recipient}.</p>}
@@ -120,7 +128,7 @@ function Result({ invoice, onNew }: { invoice: Invoice; onNew: () => void }) {
       <ErrorMessage error={resend.error ?? downloadError} />
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => downloadInvoicePdf(current).catch(setDownloadError)}><Download className="size-4" /> Descargar PDF</Button>
-        {current.buyer_type === 'empresa' && (
+        {current.traceability_number && (
           <Button onClick={() => downloadTraceabilityPdf(current).catch(setDownloadError)}><Download className="size-4" /> Trazabilidad</Button>
         )}
         {current.email_status !== 'sent' && (
@@ -142,23 +150,27 @@ export default function NewInvoicePage() {
   const [issued, setIssued] = useState<Invoice | null>(null)
   const [picked, setPicked] = useState<Company | null>(null)
   const [editingBilling, setEditingBilling] = useState(false)
+  // First screen: choose the receipt (`kind`, then its option); second screen (`chosen`): its data
+  const [kind, setKind] = useState<'vda' | 'reagp' | null>(null)
+  const [chosen, setChosen] = useState(false)
   const issue = useApiMutation((data: InvoicePayload) => createInvoice(data))
 
   const defaults = (): Values => ({
-    ...companyDefaults(), customer_status: 'Cliente', mode: 'existing', company_id: '', invoice_type: 'VDA', buyer_type: 'particular',
+    ...companyDefaults(), customer_status: 'Cliente', mode: 'existing', company_id: '', invoice_type: 'VDA', buyer_type: 'empresa', reagp: false, traceability: true,
     issue_date: todayInput(), operation_date: todayInput(), notes: '', lines: [{ ...emptyLine }],
   })
   const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: defaults() })
   const { register, control, handleSubmit, setValue, reset, formState: { errors } } = form
   const { fields, append, remove } = useFieldArray({ control, name: 'lines' })
   const [mode, invoiceType, buyerType, lines] = useWatch({ control, name: ['mode', 'invoice_type', 'buyer_type', 'lines'] })
-  const buyer = buyerOf(invoiceType, buyerType)
+  const [reagp, traceability] = useWatch({ control, name: ['reagp', 'traceability'] })
+  const needsCompany = buyerType === 'empresa'
   const companies = useCompanies({ search, page_size: 6 })
 
   // Live amounts from the server, for the lines that already have a valid quantity and price
   const valid = lines.map((l, index) => ({ index, quantity: String(num(l.quantity || '')), unit_price: String(num(l.unit_price || '')) }))
     .filter((l) => positive(lines[l.index].quantity) && nonNegative(lines[l.index].unit_price))
-  const live = useInvoiceTotals(valid.map(({ quantity, unit_price }) => ({ quantity, unit_price })), invoiceType, buyer)
+  const live = useInvoiceTotals(valid.map(({ quantity, unit_price }) => ({ quantity, unit_price })), invoiceType, reagp)
   // Series without VAT (e.g. VDA receipts) hide every VAT reference
   const rate = Number(config.data?.vat_rates?.[invoiceType] ?? config.data?.vat_rate ?? 0.1)
   const withVat = rate > 0
@@ -178,18 +190,26 @@ export default function NewInvoicePage() {
     setValue('company_id', c.id, { shouldValidate: true })
   }
 
+  /** Keep the chosen kind of receipt and go to its data screen. */
+  function choose(next: { reagp: boolean; buyer: BuyerType; traceability?: boolean }) {
+    setValue('reagp', next.reagp)
+    setValue('buyer_type', next.buyer)
+    setValue('traceability', next.traceability ?? false)
+    setChosen(true)
+  }
+
   async function review(v: Values) {
     const payload = toPayload(v)
     setReviewTotals(null)
     setReviewing(payload)
-    setReviewTotals(await previewInvoice(payload.lines, payload.invoice_type, payload.buyer_type).catch(() => null))
+    setReviewTotals(await previewInvoice(payload.lines, payload.invoice_type, payload.reagp).catch(() => null))
   }
 
   if (issued) {
     return (
       <>
         <PageHeader title="Factura emitida" />
-        <Result invoice={issued} onNew={() => { reset(defaults()); setPicked(null); setIssued(null) }} />
+        <Result invoice={issued} onNew={() => { reset(defaults()); setPicked(null); setIssued(null); setKind(null); setChosen(false) }} />
       </>
     )
   }
@@ -198,107 +218,132 @@ export default function NewInvoicePage() {
   const billing = mode === 'existing' && picked
     ? { name: picked.billing_name, taxId: picked.tax_id, address: picked.billing_address }
     : { name: reviewing?.new_company?.billing_name, taxId: reviewing?.new_company?.tax_id, address: reviewing?.new_company?.billing_address }
-  const pending = picked && !hasBilling(picked)
+  const pending = needsCompany && picked && !hasBilling(picked)
+
+  if (!chosen) {
+    const options = kind === 'vda'
+      ? [
+          { label: 'Empresa', hint: 'Con los datos fiscales de la empresa', pick: () => choose({ reagp: false, buyer: 'empresa' }) },
+          { label: 'Particular', hint: 'Ticket sin datos fiscales ni empresa', pick: () => choose({ reagp: false, buyer: 'particular' }) },
+        ]
+      : [
+          { label: 'Con trazabilidad', hint: 'Recibo y documento de trazabilidad', pick: () => choose({ reagp: true, buyer: 'empresa', traceability: true }) },
+          { label: 'Sin trazabilidad', hint: 'Solo el recibo', pick: () => choose({ reagp: true, buyer: 'empresa' }) },
+        ]
+    return (
+      <>
+        <PageHeader title="Nueva factura" actions={<Link to="/crm/facturas"><Button variant="ghost">Volver a facturas</Button></Link>} />
+        <Card className="mx-auto flex w-full max-w-xl flex-col gap-4">
+          <h2 className="font-semibold">1. Tipo de recibo</h2>
+          <div className="flex gap-2">
+            {(['vda', 'reagp'] as const).map((k) => (
+              <button type="button" key={k} aria-pressed={kind === k} onClick={() => setKind(k)} className={choice(kind === k)}>
+                {k === 'vda' ? 'Recibo VDA' : 'Recibo REAGP'}
+              </button>
+            ))}
+          </div>
+          {kind && (
+            <>
+              <h2 className="font-semibold">2. {kind === 'vda' ? '¿A quién?' : '¿Con trazabilidad?'}</h2>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {options.map((o) => (
+                  <button type="button" key={o.label} onClick={o.pick} className="flex min-h-16 flex-col rounded-lg border border-border bg-card px-3 py-2 text-left hover:border-primary">
+                    <span className="font-medium">{o.label}</span>
+                    <span className="text-xs text-muted">{o.hint}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </Card>
+      </>
+    )
+  }
 
   return (
     <>
       <PageHeader title="Nueva factura" actions={<Link to="/crm/facturas"><Button variant="ghost">Volver a facturas</Button></Link>} />
       <form onSubmit={handleSubmit(review)} className="flex flex-col gap-6">
-        <Card className="flex flex-col gap-3">
-          <h2 className="font-semibold">Tipo y fechas</h2>
-          <div className="flex flex-wrap gap-2">
-            {INVOICE_TYPES.map((t) => {
-              const enabled = config.data?.enabled_types.includes(t) ?? t === 'VDA'
-              return (
-                <label key={t} className={cn('flex min-h-11 items-center gap-2 rounded-lg border px-4', enabled ? 'cursor-pointer border-border' : 'opacity-50',
-                  invoiceType === t && 'border-primary bg-primary-soft')}>
-                  <input type="radio" value={t} disabled={!enabled} className="accent-primary" {...register('invoice_type')} />
-                  {t} {!enabled && <Badge>Próximamente</Badge>}
-                </label>
-              )
-            })}
+        <Card className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">{receiptLabel(reagp, buyerType, traceability)}</h2>
+            <Button type="button" variant="ghost" className="min-h-9" onClick={() => setChosen(false)}>Cambiar tipo</Button>
           </div>
-          {invoiceType === 'VDA' && (
-            <div className="flex flex-col gap-2">
-              <span className="text-sm font-medium">Recibo a</span>
-              <div className="flex gap-2">
-                {BUYER_TYPES.map((b) => (
-                  <button type="button" key={b} onClick={() => setValue('buyer_type', b)}
-                    className={cn('min-h-11 flex-1 rounded-lg border px-3 text-sm font-medium', buyerType === b ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card')}>
-                    {BUYER_LABELS[b]}
-                  </button>
-                ))}
-              </div>
-              {buyerType === 'empresa' && (
-                <p className="text-xs text-muted">
-                  Recibo recolector REAGP: se suma la compensación del {pct(config.data?.compensation_rate ?? 0.12)} y se resta la retención de IRPF del {pct(config.data?.withholding_rate ?? 0.02)}. Tiene numeración propia para cada empresa, recuadro de firma y documento de trazabilidad. Las cantidades van en {config.data?.weight_unit ?? 'kg'}.
-                </p>
-              )}
-            </div>
+          {reagp && (
+            <p className="text-xs text-muted">
+              Se suma la compensación del {pct(config.data?.compensation_rate ?? 0.12)} y se resta la retención de IRPF del {pct(config.data?.withholding_rate ?? 0.02)}.
+              {traceability && ` Las cantidades van en ${config.data?.weight_unit ?? 'kg'}.`}
+            </p>
           )}
+        </Card>
+
+        <Card className="flex flex-col gap-3">
+          <h2 className="font-semibold">Fechas</h2>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Fecha de expedición *" error={errors.issue_date?.message}><Input type="date" {...register('issue_date')} /></Field>
             <Field label="Fecha de operación *" error={errors.operation_date?.message}><Input type="date" {...register('operation_date')} /></Field>
           </div>
         </Card>
 
-        <Card className="flex flex-col gap-4">
-          <h2 className="font-semibold">1. Cliente</h2>
-          <div className="flex gap-2">
-            {(['existing', 'new'] as const).map((m) => (
-              <button type="button" key={m} onClick={() => chooseMode(m)}
-                className={cn('min-h-11 flex-1 rounded-lg border px-3 text-sm font-medium', mode === m ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card')}>
-                {m === 'existing' ? 'Empresa existente' : 'Empresa nueva'}
-              </button>
-            ))}
-          </div>
-
-          {mode === 'existing' && (
-            <div className="flex flex-col gap-3">
-              <div className="relative">
-                <Search className="absolute top-3.5 left-3 size-4 text-muted" />
-                <Input className="pl-9" placeholder="Buscar empresa por nombre, ciudad o NIF…" value={search} onChange={(e) => setSearch(e.target.value)} />
-              </div>
-              <div className="flex flex-col gap-1">
-                {companies.data?.items.map((c) => (
-                  <button type="button" key={c.id} onClick={() => pick(c)}
-                    className={cn('flex flex-col rounded-lg border px-3 py-2 text-left', picked?.id === c.id ? 'border-primary bg-primary-soft' : 'border-border')}>
-                    <span className="font-medium">{c.name}</span>
-                    <span className="text-xs text-muted">{[c.billing_name && c.billing_name !== c.name ? `Fiscal: ${c.billing_name}` : null, c.tax_id, c.city].filter(Boolean).join(' · ') || 'Sin datos de facturación'}</span>
-                  </button>
-                ))}
-                {companies.data?.items.length === 0 && <p className="text-sm text-muted">Sin resultados. Prueba con «Empresa nueva».</p>}
-              </div>
-              {errors.company_id && <p className="text-xs text-danger">{errors.company_id.message}</p>}
-              {picked && (
-                <div className="flex flex-col gap-1 rounded-lg border border-border p-3 text-sm">
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="font-semibold">Se facturará a</span>
-                    <Button type="button" variant="ghost" className="min-h-9" onClick={() => setEditingBilling(true)}>
-                      <Pencil className="size-4" /> {pending ? 'Completar datos' : 'Editar'}
-                    </Button>
-                  </div>
-                  {pending && (
-                    <p className="flex gap-2 text-danger"><TriangleAlert className="size-4 shrink-0" /> Faltan datos de facturación de esta empresa: complétalos para poder facturar.</p>
-                  )}
-                  <p>Nombre fiscal: <b>{picked.billing_name ?? '—'}</b></p>
-                  <p>NIF/CIF: <b>{picked.tax_id ?? '—'}</b></p>
-                  <p>Dirección fiscal: <b>{picked.billing_address ?? '—'}</b></p>
-                </div>
-              )}
+        {needsCompany && (
+          <Card className="flex flex-col gap-4">
+            <h2 className="font-semibold">Cliente</h2>
+            <div className="flex gap-2">
+              {(['existing', 'new'] as const).map((m) => (
+                <button type="button" key={m} onClick={() => chooseMode(m)}
+                  className={cn('min-h-11 flex-1 rounded-lg border px-3 text-sm font-medium', mode === m ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card')}>
+                  {m === 'existing' ? 'Empresa existente' : 'Empresa nueva'}
+                </button>
+              ))}
             </div>
-          )}
 
-          {mode === 'new' && (
-            <>
-              <p className="text-sm text-muted">Se creará la empresa como cliente con estos datos. Los de facturación son obligatorios.</p>
-              <CompanyFields form={form as unknown as UseFormReturn<CompanyValues>} billingRequired hideRoleAndStatus contactInRow />
-            </>
-          )}
-        </Card>
+            {mode === 'existing' && (
+              <div className="flex flex-col gap-3">
+                <div className="relative">
+                  <Search className="absolute top-3.5 left-3 size-4 text-muted" />
+                  <Input className="pl-9" placeholder="Buscar empresa por nombre, ciudad o NIF…" value={search} onChange={(e) => setSearch(e.target.value)} />
+                </div>
+                <div className="flex flex-col gap-1">
+                  {companies.data?.items.map((c) => (
+                    <button type="button" key={c.id} onClick={() => pick(c)}
+                      className={cn('flex flex-col rounded-lg border px-3 py-2 text-left', picked?.id === c.id ? 'border-primary bg-primary-soft' : 'border-border')}>
+                      <span className="font-medium">{c.name}</span>
+                      <span className="text-xs text-muted">{[c.billing_name && c.billing_name !== c.name ? `Fiscal: ${c.billing_name}` : null, c.tax_id, c.city].filter(Boolean).join(' · ') || 'Sin datos de facturación'}</span>
+                    </button>
+                  ))}
+                  {companies.data?.items.length === 0 && <p className="text-sm text-muted">Sin resultados. Prueba con «Empresa nueva».</p>}
+                </div>
+                {errors.company_id && <p className="text-xs text-danger">{errors.company_id.message}</p>}
+                {picked && (
+                  <div className="flex flex-col gap-1 rounded-lg border border-border p-3 text-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-semibold">Se facturará a</span>
+                      <Button type="button" variant="ghost" className="min-h-9" onClick={() => setEditingBilling(true)}>
+                        <Pencil className="size-4" /> {pending ? 'Completar datos' : 'Editar'}
+                      </Button>
+                    </div>
+                    {pending && (
+                      <p className="flex gap-2 text-danger"><TriangleAlert className="size-4 shrink-0" /> Faltan datos de facturación de esta empresa: complétalos para poder facturar.</p>
+                    )}
+                    <p>Nombre fiscal: <b>{picked.billing_name ?? '—'}</b></p>
+                    <p>NIF/CIF: <b>{picked.tax_id ?? '—'}</b></p>
+                    <p>Dirección fiscal: <b>{picked.billing_address ?? '—'}</b></p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {mode === 'new' && (
+              <>
+                <p className="text-sm text-muted">Se creará la empresa como cliente con estos datos. Los de facturación son obligatorios.</p>
+                <CompanyFields form={form as unknown as UseFormReturn<CompanyValues>} billingRequired hideRoleAndStatus contactInRow />
+              </>
+            )}
+          </Card>
+        )}
 
         <Card className="flex flex-col gap-4">
-          <h2 className="font-semibold">2. Datos de la venta</h2>
+          <h2 className="font-semibold">Datos de la venta</h2>
           {fields.map((field, i) => (
             <div key={field.id} className="flex flex-col gap-3 rounded-lg border border-border p-3">
               <div className="grid gap-3 sm:grid-cols-2">
@@ -351,12 +396,14 @@ export default function NewInvoicePage() {
       {reviewing && (
         <Modal title="Revisa la factura" onClose={() => setReviewing(null)}>
           <div className="flex flex-col gap-4 text-sm">
-            <p><b>{reviewing.invoice_type}{reviewing.buyer_type === 'empresa' ? ' · Recibo recolector REAGP' : ''}</b> · Expedición {reviewing.issue_date} · Operación {reviewing.operation_date}</p>
-            <div>
-              <p className="font-semibold">{billing.name}</p>
-              <p className="text-muted">{billing.taxId} · {billing.address}</p>
-              {reviewing.new_company && <p className="mt-1 text-xs text-muted">Se creará la empresa «{reviewing.new_company.name}» ({(reviewing.new_company.type ?? []).join(', ')}).</p>}
-            </div>
+            <p><b>{receiptLabel(!!reviewing.reagp, reviewing.buyer_type ?? 'empresa', !!reviewing.traceability)}</b> · Expedición {reviewing.issue_date} · Operación {reviewing.operation_date}</p>
+            {reviewing.buyer_type === 'empresa' ? (
+              <div>
+                <p className="font-semibold">{billing.name}</p>
+                <p className="text-muted">{billing.taxId} · {billing.address}</p>
+                {reviewing.new_company && <p className="mt-1 text-xs text-muted">Se creará la empresa «{reviewing.new_company.name}» ({(reviewing.new_company.type ?? []).join(', ')}).</p>}
+              </div>
+            ) : <p className="text-muted">Particular: ticket sin datos fiscales.</p>}
             <table className="w-full text-left">
               <thead className="text-muted"><tr><th>Descripción</th><th className="text-right">Cant.</th><th className="text-right">Precio</th><th className="text-right">Total</th></tr></thead>
               <tbody>

@@ -13,7 +13,7 @@ from ... import models as m
 from ... import schemas as s
 from ...audit import current_actor
 from ...config import settings
-from ...utils import InvoiceAmounts, calculate_invoice_amounts, format_money, paginate, stored_invoice_amounts
+from ...utils import InvoiceAmounts, calculate_invoice_amounts, format_money, paginate, series_letters, stored_invoice_amounts
 from .companies import get_company
 from .errors import ConfigurationError, ConflictError, EmailError, InvalidReferenceError, NotFoundError
 from .invoice_pdf import render_invoice_pdf, render_traceability_pdf
@@ -30,9 +30,9 @@ def vat_rate(invoice_type: e.InvoiceType | None = None) -> Decimal:
     return Decimal(str(settings.invoicing.vat_rate))
 
 
-def reagp_rates(invoice_type: e.InvoiceType | None, buyer_type: e.BuyerType) -> tuple[Decimal, Decimal]:
-    """Return (compensation, withholding) rates: the REAGP ones for a VDA receipt to a company, else zero."""
-    if invoice_type == e.InvoiceType.VDA and buyer_type == e.BuyerType.COMPANY:
+def reagp_rates(invoice_type: e.InvoiceType | None, reagp_receipt: bool) -> tuple[Decimal, Decimal]:
+    """Return (compensation, withholding) rates: the REAGP ones for a REAGP receipt, else zero."""
+    if invoice_type == e.InvoiceType.VDA and reagp_receipt:
         reagp = settings.invoicing.reagp
         return Decimal(str(reagp.compensation_rate)), Decimal(str(reagp.withholding_rate))
     return Decimal("0"), Decimal("0")
@@ -40,7 +40,7 @@ def reagp_rates(invoice_type: e.InvoiceType | None, buyer_type: e.BuyerType) -> 
 
 def get_config() -> s.InvoiceConfig:
     """Return what the invoice form needs: the series that can be issued, their VAT and the REAGP rates."""
-    compensation, withholding = reagp_rates(e.InvoiceType.VDA, e.BuyerType.COMPANY)
+    compensation, withholding = reagp_rates(e.InvoiceType.VDA, True)
     return s.InvoiceConfig(
         enabled_types=[t for t in e.InvoiceType if t.value in settings.invoicing.enabled_types],
         vat_rate=vat_rate(),
@@ -64,11 +64,11 @@ def _totals_out(amounts: InvoiceAmounts, vat: Decimal, compensation: Decimal, wi
 def preview_totals(
     lines: list[s.PreviewLineIn],
     invoice_type: e.InvoiceType | None = None,
-    buyer_type: e.BuyerType = e.BuyerType.INDIVIDUAL,
+    reagp: bool = False,
 ) -> s.InvoiceTotals:
     """Compute the amounts of some lines of a series without saving anything."""
     rate = vat_rate(invoice_type)
-    compensation, withholding = reagp_rates(invoice_type, buyer_type)
+    compensation, withholding = reagp_rates(invoice_type, reagp)
     amounts = calculate_invoice_amounts([(l.quantity, l.unit_price) for l in lines], rate, compensation, withholding)
     return _totals_out(amounts, rate, compensation, withholding)
 
@@ -84,11 +84,11 @@ def to_out(invoice: m.Invoice) -> s.InvoiceOut:
     return out
 
 
-def _check_issuer(buyer_type: e.BuyerType) -> None:
+def _check_issuer(reagp: bool) -> None:
     """Refuse to issue invoices while the seller's data is not configured."""
     if not settings.issuer.name or not settings.issuer.tax_id:
         raise ConfigurationError("Faltan los datos del emisor (ISSUER_NAME e ISSUER_TAX_ID en .env)")
-    if buyer_type == e.BuyerType.COMPANY and not settings.issuer.home_address:
+    if reagp and not settings.issuer.home_address:
         raise ConfigurationError("Falta la dirección del emisor (ISSUER_HOME_ADDRESS en .env)")
 
 
@@ -104,8 +104,7 @@ def _company_series_key(session: Session, company: m.Company) -> str:
             text("SELECT COALESCE(MAX(receipt_series), 0) + 1 FROM company")
         ).scalar_one()
         session.flush()
-    reagp = settings.invoicing.reagp
-    return f"{reagp.company_key_prefix}{company.receipt_series:0{reagp.company_key_digits}d}"
+    return series_letters(company.receipt_series, settings.invoicing.reagp.company_letters)
 
 
 def _next_number(
@@ -113,7 +112,8 @@ def _next_number(
 ) -> tuple[int, str]:
     """Reserve the next sequence number of a series/year; return (sequence, formatted number).
 
-    With `series_key` (a company's REAGP series) the numbering is independent of the general one.
+    With `series_key` (a company's REAGP series) the numbering is independent of the general one,
+    never restarts (one counter for all years) and follows [invoicing.reagp] number_format.
 
     The counter row is locked until the surrounding transaction ends, so concurrent invoices
     never get the same number and a rolled-back invoice does not leave a gap.
@@ -125,18 +125,23 @@ def _next_number(
             "DO UPDATE SET last_number = invoice_counter.last_number + 1, modified_at = :now "
             "RETURNING last_number"
         ),
-        {"t": invoice_type.value, "k": series_key, "y": year, "now": datetime.now(), "actor": current_actor()},
+        {"t": invoice_type.value, "k": series_key, "y": 0 if series_key else year, "now": datetime.now(), "actor": current_actor()},
     ).scalar_one()
     if series_key:
-        prefix = f"{settings.invoicing.reagp.number_prefix}-{series_key}"
+        number_format = settings.invoicing.reagp.number_format
     else:
-        prefix = settings.invoicing.series.as_dict()[invoice_type.value]
-    digits = settings.invoicing.sequence_digits
-    return sequence, f"{prefix}-{year}-{sequence:0{digits}d}"
+        formats = settings.invoicing.as_dict().get("number_formats", {})
+        number_format = formats.get(invoice_type.value, settings.invoicing.number_format)
+    return sequence, number_format.format(
+        key=series_key, year=year, prefix=settings.invoicing.series.as_dict()[invoice_type.value],
+        sequence=f"{sequence:0{settings.invoicing.sequence_digits}d}",
+    )
 
 
-def _resolve_company(session: Session, data: s.InvoiceCreate) -> m.Company:
-    """Return the company to invoice: the chosen one, or a new one created from `new_company`."""
+def _resolve_company(session: Session, data: s.InvoiceCreate) -> m.Company | None:
+    """Return the company to invoice: the chosen one, a new one from `new_company`, or none (individual)."""
+    if data.buyer_type == e.BuyerType.INDIVIDUAL:
+        return None
     if data.company_id:
         company = get_company(session, data.company_id)
         missing = [
@@ -168,7 +173,7 @@ def create_invoice(session: Session, data: s.InvoiceCreate, created_by: str | No
     """
     if data.invoice_type.value not in settings.invoicing.enabled_types:
         raise InvalidReferenceError(f"El tipo de factura {data.invoice_type.value} no está disponible todavía")
-    _check_issuer(data.buyer_type)
+    _check_issuer(data.reagp)
     products = {}
     for line in data.lines:
         product = session.get(m.Product, line.product_id)
@@ -179,18 +184,19 @@ def create_invoice(session: Session, data: s.InvoiceCreate, created_by: str | No
         company = _resolve_company(session, data)
         today = date.today()
         issue_date = data.issue_date or today
-        reagp = data.buyer_type == e.BuyerType.COMPANY
+        reagp = data.reagp
         series_key = _company_series_key(session, company) if reagp else ""
         sequence, number = _next_number(session, data.invoice_type, issue_date.year, series_key)
         # The traceability document takes the next number of the general series (shared with individual receipts)
-        traceability_number = _next_number(session, data.invoice_type, issue_date.year)[1] if reagp else None
-        compensation, withholding = reagp_rates(data.invoice_type, data.buyer_type)
+        traceability_number = _next_number(session, data.invoice_type, issue_date.year)[1] if reagp and data.traceability else None
+        compensation, withholding = reagp_rates(data.invoice_type, reagp)
         invoice = m.Invoice(
-            company_id=company.id, invoice_type=data.invoice_type, invoice_number=number,
+            company_id=company.id if company else None, invoice_type=data.invoice_type, invoice_number=number,
             fiscal_year=issue_date.year, sequence_number=sequence, issue_date=issue_date,
             operation_date=data.operation_date or today, status=e.InvoiceStatus.ISSUED,
-            customer_name=company.billing_name, customer_tax_id=company.tax_id,
-            customer_address=company.billing_address, buyer_type=data.buyer_type,
+            customer_name=company.billing_name if company else None,
+            customer_tax_id=company.tax_id if company else None,
+            customer_address=company.billing_address if company else None, buyer_type=data.buyer_type,
             compensation_rate=compensation, withholding_rate=withholding, notes=data.notes,
             series_key=series_key, traceability_number=traceability_number,
             email_status=e.EmailStatus.PENDING, created_by=created_by,
@@ -210,7 +216,7 @@ def create_invoice(session: Session, data: s.InvoiceCreate, created_by: str | No
     except Exception:
         session.rollback()
         raise
-    logger.info("Invoice %s issued for company %s (by %s)", invoice.invoice_number, company.id, created_by)
+    logger.info("Invoice %s issued for company %s (by %s)", invoice.invoice_number, invoice.company_id, created_by)
     return get_invoice(session, invoice.id)
 
 
@@ -247,9 +253,9 @@ def list_invoices(
 
 
 def invoice_attachments(invoice: m.Invoice) -> list[tuple[str, bytes, str]]:
-    """PDFs emailed with an invoice: the document itself and, for REAGP receipts, its traceability."""
+    """PDFs emailed with an invoice: the document itself and its traceability when it has one."""
     files = [(f"{invoice.invoice_number}.pdf", render_invoice_pdf(invoice), "application/pdf")]
-    if invoice.buyer_type == e.BuyerType.COMPANY:
+    if invoice.traceability_number:
         files.append((traceability_filename(invoice), render_traceability_pdf(invoice), "application/pdf"))
     return files
 
@@ -262,8 +268,8 @@ def traceability_filename(invoice: m.Invoice) -> str:
 def get_traceability(session: Session, invoice_id: uuid.UUID) -> m.Invoice:
     """Return a receipt that has a traceability document or raise NotFoundError."""
     invoice = get_invoice(session, invoice_id)
-    if invoice.buyer_type != e.BuyerType.COMPANY:
-        raise NotFoundError("Este documento no tiene trazabilidad (solo los recibos a empresa)")
+    if not invoice.traceability_number:
+        raise NotFoundError("Este recibo no tiene documento de trazabilidad")
     return invoice
 
 
@@ -287,7 +293,7 @@ def send_invoice(session: Session, invoice_id: uuid.UUID) -> m.Invoice:
             recipient=cfg.invoice_recipient,
             subject=cfg.invoice_subject.format(number=invoice.invoice_number),
             body=cfg.invoice_body.format(
-                number=invoice.invoice_number, customer=invoice.customer_name, total=format_money(total)
+                number=invoice.invoice_number, customer=invoice.customer_name or e.BuyerType.INDIVIDUAL.value, total=format_money(total)
             ),
             attachments=invoice_attachments(invoice),
         )

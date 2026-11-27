@@ -128,7 +128,7 @@ export interface LotAlert {
 export const INVOICE_TYPES = ['VDA', 'Agrario', 'Empresa'] as const
 export type InvoiceType = (typeof INVOICE_TYPES)[number]
 export type EmailStatus = 'pending' | 'sent' | 'failed'
-/** Who buys in a VDA receipt: an individual (plain receipt) or a company (REAGP receipt). */
+/** Who buys in a VDA receipt: an individual (ticket without customer data) or a company. */
 export const BUYER_TYPES = ['particular', 'empresa'] as const
 export type BuyerType = (typeof BUYER_TYPES)[number]
 
@@ -230,7 +230,9 @@ export interface NewCompanyPayload {
 /** Either `company_id` (existing company) or `new_company` (created with the invoice). */
 export interface InvoicePayload {
   invoice_type: InvoiceType
-  buyer_type?: BuyerType // only VDA: 'empresa' issues a REAGP receipt
+  buyer_type?: BuyerType // 'particular': VDA ticket without company
+  reagp?: boolean // REAGP receipt, always to a company
+  traceability?: boolean // only REAGP: also issue the traceability document
   issue_date?: string | null
   operation_date?: string | null
   company_id?: string | null
