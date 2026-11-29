@@ -143,6 +143,19 @@ def sent_emails(monkeypatch):
 
 
 @pytest.fixture
+def unsent_invoice(monkeypatch):
+    """Make send_invoice find a pending invoice without using the database."""
+    from types import SimpleNamespace
+
+    from el_setero_manolo_app import enums as e
+    from el_setero_manolo_app.crm.services import invoices
+
+    invoice = SimpleNamespace(invoice_number="VDA2026-0001", email_status=e.EmailStatus.PENDING)
+    monkeypatch.setattr(invoices, "get_invoice", lambda session, invoice_id: invoice)
+    return invoice
+
+
+@pytest.fixture
 def toml_file(tmp_path):
     """Return the path of a small settings.toml written in a temporary folder."""
     SETTINGS_TOML = """

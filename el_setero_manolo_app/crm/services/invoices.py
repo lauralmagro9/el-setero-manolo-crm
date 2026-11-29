@@ -48,6 +48,7 @@ def get_config() -> s.InvoiceConfig:
         compensation_rate=compensation,
         withholding_rate=withholding,
         weight_unit=settings.invoicing.reagp.weight_unit,
+        email_enabled=settings.email.enabled,
     )
 
 

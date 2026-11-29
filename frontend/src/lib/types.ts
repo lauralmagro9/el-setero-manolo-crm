@@ -204,6 +204,7 @@ export interface InvoiceConfig {
   compensation_rate: string // REAGP receipts (VDA to a company)
   withholding_rate: string
   weight_unit: string // unit every line of a REAGP receipt must use
+  email_enabled: boolean // when false the send buttons are disabled
 }
 
 export interface InvoiceLinePayload {

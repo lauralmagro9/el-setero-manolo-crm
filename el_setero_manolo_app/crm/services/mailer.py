@@ -34,5 +34,11 @@ def send_email(
             if cfg.smtp_username:
                 server.login(cfg.smtp_username, cfg.smtp_password)
             server.send_message(message)
-    except (smtplib.SMTPException, OSError) as exc:
+    except smtplib.SMTPException as exc:  # first: SMTPException is a subclass of OSError
         raise EmailError(f"No se pudo enviar el correo: {exc}") from exc
+    except OSError as exc:
+        # The server was never reached or the connection dropped, e.g. a hosting plan blocking SMTP ports
+        raise EmailError(
+            f"No se pudo enviar el correo: fallo de conexión con {cfg.smtp_host}:{cfg.smtp_port} ({exc}). "
+            "Comprueba el servidor y el puerto, y que el alojamiento permita conexiones SMTP salientes."
+        ) from exc

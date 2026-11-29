@@ -523,6 +523,7 @@ class InvoiceConfig(BaseModel):
     compensation_rate: Decimal  # REAGP receipts (VDA to a company)
     withholding_rate: Decimal
     weight_unit: str  # unit every line of a REAGP receipt must use
+    email_enabled: bool  # when false the send buttons are disabled
 
 
 class InvoiceLineOut(ORMModel):

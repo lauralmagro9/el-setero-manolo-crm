@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import DeleteButton from '@/components/DeleteButton'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Input, PageHeader, Select, Spinner } from '@/components/ui'
-import { downloadInvoicePdf, downloadTraceabilityPdf, resendInvoice, useApiMutation, useInvoices } from '@/lib/hooks'
+import { downloadInvoicePdf, downloadTraceabilityPdf, resendInvoice, useApiMutation, useInvoiceConfig, useInvoices } from '@/lib/hooks'
 import type { EmailStatus, Invoice } from '@/lib/types'
 import { formatDate } from '@/lib/utils'
 
@@ -14,6 +14,8 @@ const emailTone = { pending: 'yellow', sent: 'green', failed: 'red' } as const
 function Row({ invoice }: { invoice: Invoice }) {
   const resend = useApiMutation(() => resendInvoice(invoice.id))
   const [error, setError] = useState<unknown>(null)
+  // Stays disabled until the server confirms that emailing is enabled
+  const emailEnabled = useInvoiceConfig().data?.email_enabled ?? false
   return (
     <Card className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -28,7 +30,9 @@ function Row({ invoice }: { invoice: Invoice }) {
         <Badge tone={emailTone[invoice.email_status]}>{emailLabel[invoice.email_status]}</Badge>
         <span className="flex-1" />
         {invoice.email_status !== 'sent' && (
-          <Button variant="outline" className="min-h-9" loading={resend.isPending} onClick={() => resend.mutate(undefined)}>Enviar</Button>
+          <Button variant="outline" className="min-h-9" loading={resend.isPending} disabled={!emailEnabled}
+            title={emailEnabled ? undefined : 'El envío por correo está desactivado'}
+            onClick={() => resend.mutate(undefined)}>Enviar</Button>
         )}
         <Button variant="outline" className="min-h-9" onClick={() => downloadInvoicePdf(invoice).catch(setError)}><Download className="size-4" /> PDF</Button>
         {invoice.traceability_number && (

@@ -85,3 +85,13 @@ class TestSendEmail:
         smtp.fail = True
         with pytest.raises(EmailError, match="rechazado"):
             mailer.send_email(recipient="a@example.com", subject="s", body="b")
+
+    def test_4_unreachable_server_names_host_and_port(self, smtp, monkeypatch):
+        """A network failure says which server and port could not be reached."""
+        def unreachable(*args, **kwargs):
+            raise OSError(101, "Network is unreachable")
+
+        monkeypatch.setattr(mailer.smtplib, "SMTP", unreachable)
+        monkeypatch.setitem(settings.email.as_dict(), "smtp_port", 587)
+        with pytest.raises(EmailError, match=r"smtp\.example\.com:587 .*Network is unreachable"):
+            mailer.send_email(recipient="a@example.com", subject="s", body="b")

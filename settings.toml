@@ -98,7 +98,8 @@ traceability_title = "DOCUMENTO DE TRAZABILIDAD"
 legend = "Agricultor acogido al Régimen Especial de Agricultura, Ganadería y Pesca del IVA."
 
 [email]
-# When false, invoices are saved with email status "pending" and nothing is sent (dev default)
+# When false, invoices are saved with email status "pending", nothing is sent (dev default) and the app
+# disables the send buttons. Keep it false on Render's free plan, which blocks SMTP.
 enabled = false
 smtp_host = ""
 smtp_port = 587

@@ -107,6 +107,8 @@ function toPayload(v: Values): InvoicePayload {
 function Result({ invoice, onNew }: { invoice: Invoice; onNew: () => void }) {
   const [current, setCurrent] = useState(invoice)
   const resend = useApiMutation(() => resendInvoice(current.id))
+  // Stays disabled until the server confirms that emailing is enabled
+  const emailEnabled = useInvoiceConfig().data?.email_enabled ?? false
   const [downloadError, setDownloadError] = useState<unknown>(null)
   return (
     <Card className="mx-auto flex max-w-xl flex-col gap-4">
@@ -132,7 +134,9 @@ function Result({ invoice, onNew }: { invoice: Invoice; onNew: () => void }) {
           <Button onClick={() => downloadTraceabilityPdf(current).catch(setDownloadError)}><Download className="size-4" /> Trazabilidad</Button>
         )}
         {current.email_status !== 'sent' && (
-          <Button variant="outline" loading={resend.isPending} onClick={() => resend.mutate(undefined, { onSuccess: setCurrent })}>Enviar por correo</Button>
+          <Button variant="outline" loading={resend.isPending} disabled={!emailEnabled}
+            title={emailEnabled ? undefined : 'El envío por correo está desactivado'}
+            onClick={() => resend.mutate(undefined, { onSuccess: setCurrent })}>Enviar por correo</Button>
         )}
         <Button variant="outline" onClick={onNew}>Nueva factura</Button>
         <Link to="/crm/facturas"><Button variant="ghost">Ver facturas</Button></Link>
