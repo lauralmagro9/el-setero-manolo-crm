@@ -37,7 +37,7 @@ address = ""
 logo_file = "assets/logo.png"
 # Image of the holder's signature printed in the signature box of the REAGP receipts, relative to the
 # project root. Leave empty to print the box blank so the holder signs it by hand.
-signature_file = ""
+signature_file = "assets/signature.png"
 # ISSUER_TAX_ID is the direct-sale code: this prefix + the NIF. REAGP receipts print only the NIF
 # (the prefix removed); the traceability document prints the whole code.
 # Holder's own address, printed on REAGP receipts instead of the farm one: set ISSUER_HOME_ADDRESS in .env
