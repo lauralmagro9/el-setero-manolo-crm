@@ -1,30 +1,24 @@
-import { Bot, Pencil } from 'lucide-react'
+import { Pencil, Plus } from 'lucide-react'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import NewOrderForm from '@/components/NewOrderForm'
+import OrderCard from '@/components/OrderCard'
 import OrderDraftForm from '@/components/OrderDraftForm'
-import OrderLinkForm from '@/components/OrderLinkForm'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Modal, PageHeader, Select, Spinner } from '@/components/ui'
 import { useOrderDrafts, useOrders } from '@/lib/hooks'
-import { ORDER_STATUSES, type Order } from '@/lib/types'
-import { formatDate, formatDateTime, fullName } from '@/lib/utils'
-
-const TONE = {
-  Nuevo: 'yellow', 'Acordando precio': 'yellow', 'Esperando confirmación': 'yellow',
-  Confirmado: 'green', Entregado: 'green', Cancelado: 'red',
-} as const
+import { ORDER_STATUSES } from '@/lib/types'
 
 /** Customer orders (the ones the order agent creates from voice notes, and the ones edited by hand). */
 export default function OrdersPage() {
   const [filters, setFilters] = useState({ status: '', page: 1 })
-  const [editing, setEditing] = useState<Order | null>(null)
   const [completing, setCompleting] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
   const drafts = useOrderDrafts()
   const { data, isLoading, error } = useOrders(filters)
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1
 
   return (
     <>
-      <PageHeader title="Pedidos" />
+      <PageHeader title="Pedidos" actions={<Button onClick={() => setCreating(true)}><Plus className="size-4" /> Nuevo pedido</Button>} />
       {!!drafts.data?.length && (
         <section className="mb-6">
           <h2 className="mb-2 font-semibold">Pedidos por completar</h2>
@@ -32,7 +26,7 @@ export default function OrdersPage() {
             {drafts.data.map((d) => (
               <Card key={d.id} className="flex flex-col gap-2 border-accent">
                 <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="font-semibold">{d.company?.name ?? 'Cliente sin identificar'}</span>
+                  <span className="font-semibold">{d.company?.name ?? (d.contact ? `${d.contact.first_name} ${d.contact.last_name ?? ''} (particular)` : 'Cliente sin identificar')}</span>
                   <Badge tone="yellow">Incompleto</Badge>
                 </div>
                 <p className="text-sm text-muted">Falta: {d.missing.join(', ')}</p>
@@ -51,34 +45,25 @@ export default function OrdersPage() {
       </div>
       <ErrorMessage error={error} />
       {isLoading ? <Spinner /> : data?.items.length === 0 ? <EmptyState>No hay pedidos.</EmptyState> : (
-        <div className="flex flex-col gap-3">
-          {data?.items.map((o) => (
-            <Card key={o.id} className="flex flex-col gap-2">
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <Link to={`/crm/empresas/${o.company.id}`} className="font-semibold text-primary underline-offset-2 hover:underline">
-                  {o.company.name}
-                </Link>
-                {o.contact && <span className="text-muted">· {fullName(o.contact.first_name, o.contact.last_name)}</span>}
-                <Badge tone={TONE[o.status]}>{o.status}</Badge>
-                {o.created_by_agent && <Bot className="size-4 text-primary" aria-label="Creado por el agente" />}
-              </div>
-              <ul className="text-sm">
-                {o.items.map((i) => <li key={i.id}>{Number(i.quantity)} {i.unit} · {i.product_name}</li>)}
-              </ul>
-              <p className="text-sm text-muted">
-                Pedido el {formatDateTime(o.requested_at)} ·{' '}
-                {o.requested_delivery_date ? `entrega ${formatDate(o.requested_delivery_date)}` : 'sin fecha de entrega'}
-              </p>
-              {o.notes && <p className="text-sm">{o.notes}</p>}
-              <div className="flex items-center justify-between">
-                {o.source_interaction_id
-                  ? <Link to="/crm/interacciones" className="text-sm text-primary underline">Ver nota de voz</Link>
-                  : <span />}
-                <Button variant="outline" className="min-h-9" onClick={() => setEditing(o)}><Pencil className="size-4" /> Editar</Button>
-              </div>
-            </Card>
-          ))}
-        </div>
+        <>
+          {/* Desktop: table */}
+          <div className="hidden overflow-x-auto rounded-xl border border-border bg-card md:block">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-primary-soft text-muted">
+                <tr>
+                  <th className="p-3">Cliente</th><th className="p-3">Estado</th><th className="p-3">Productos y precio acordado</th><th className="p-3 text-right">Total</th>
+                  <th className="p-3">Pedido el</th><th className="p-3">Entrega</th><th className="p-3">Facturas</th>
+                  <th className="p-3"><span className="sr-only">Acciones</span></th>
+                </tr>
+              </thead>
+              <tbody>{data?.items.map((o) => <OrderCard key={o.id} order={o} asRow />)}</tbody>
+            </table>
+          </div>
+          {/* Phone: cards */}
+          <div className="flex flex-col gap-3 md:hidden">
+            {data?.items.map((o) => <OrderCard key={o.id} order={o} />)}
+          </div>
+        </>
       )}
       {data && data.total > data.page_size && (
         <div className="mt-4 flex items-center justify-end gap-2 text-sm">
@@ -87,17 +72,14 @@ export default function OrdersPage() {
           <Button variant="outline" disabled={filters.page >= pages} onClick={() => setFilters((f) => ({ ...f, page: f.page + 1 }))}>Siguiente</Button>
         </div>
       )}
+      {creating && (
+        <Modal title="Nuevo pedido" onClose={() => setCreating(false)}>
+          <NewOrderForm onDone={() => setCreating(false)} />
+        </Modal>
+      )}
       {completing && (
         <Modal title="Completar pedido" onClose={() => setCompleting(null)}>
           <OrderDraftForm draftId={completing} onDone={() => setCompleting(null)} />
-        </Modal>
-      )}
-      {editing && (
-        <Modal title="Editar pedido" onClose={() => setEditing(null)}>
-          <OrderLinkForm
-            interactionId={editing.source_interaction_id} companyId={editing.company_id}
-            contactId={editing.contact_id} order={editing} onDone={() => setEditing(null)}
-          />
         </Modal>
       )}
     </>

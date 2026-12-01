@@ -99,6 +99,17 @@ class TestCompanies:
         assert other["billing_address"] == "Calle Luna 2"
 
 
+    def test_11_list_includes_primary_contact(self, client, session):
+        """The companies list carries the contact marked as primary, or none."""
+        company = make_company(session, "A")
+        make_company(session, "B")
+        make_contact(session, company, "Ana")
+        make_contact(session, company, "Bea", is_primary=True)
+        first, second = client.get("/api/companies").json()["items"]
+        assert first["primary_contact"]["first_name"] == "Bea"
+        assert second["primary_contact"] is None
+
+
 class TestContacts:
     """Tests for /api/contacts."""
 
@@ -146,3 +157,60 @@ class TestContacts:
         interaction = make_interaction(session, company, contact_id=contact.id)
         assert client.delete(f"/api/contacts/{contact.id}").status_code == 204
         assert client.get(f"/api/interactions/{interaction.id}").json()["contact"] is None
+
+
+class TestContactStatuses:
+    """Tests for the statuses shared by a company and its contacts."""
+
+    def test_0_new_contact_inherits_company_status(self, client, session):
+        """A contact created without status takes the company's."""
+        company = make_company(session, customer_status="Interesado")
+        body = client.post("/api/contacts", json={"company_id": str(company.id), "first_name": "Ana"}).json()
+        assert body["customer_status"] == "Interesado"
+
+    def test_1_contact_status_applies_to_company_and_colleagues(self, client, session):
+        """Setting or clearing a status on a contact changes the company and its other contacts."""
+        company = make_company(session)
+        ana = make_contact(session, company, "Ana")
+        bea = make_contact(session, company, "Bea")
+        for value in ("Cliente", None):
+            client.patch(f"/api/contacts/{ana.id}", json={"customer_status": value})
+            assert client.get(f"/api/companies/{company.id}").json()["customer_status"] == value
+            assert client.get(f"/api/contacts/{bea.id}").json()["customer_status"] == value
+        client.post("/api/contacts", json={
+            "company_id": str(company.id), "first_name": "Carla", "supplier_status": "Activo"})
+        assert client.get(f"/api/companies/{company.id}").json()["supplier_status"] == "Activo"
+        assert client.get(f"/api/contacts/{bea.id}").json()["supplier_status"] == "Activo"
+
+    def test_2_company_change_reaches_contacts(self, client, session):
+        """Moving a company in the pipeline or editing it updates its contacts."""
+        company = make_company(session)
+        contact = make_contact(session, company)
+        client.put(f"/api/companies/{company.id}/customer-status", json={"customer_status": "Perdido"})
+        assert client.get(f"/api/contacts/{contact.id}").json()["customer_status"] == "Perdido"
+        client.patch(f"/api/companies/{company.id}", json={"supplier_status": "Inactivo"})
+        assert client.get(f"/api/contacts/{contact.id}").json()["supplier_status"] == "Inactivo"
+
+    def test_3_moving_a_contact_does_not_overwrite_the_new_company(self, client, session):
+        """A contact moved to another company, resending its old status unchanged, takes the new one."""
+        old = make_company(session, "A", customer_status="Perdido")
+        new = make_company(session, "B", customer_status="Cliente")
+        contact = make_contact(session, old, customer_status="Perdido")
+        body = client.patch(f"/api/contacts/{contact.id}", json={
+            "company_id": str(new.id), "customer_status": "Perdido"}).json()
+        assert body["customer_status"] == "Cliente"
+        assert client.get(f"/api/companies/{new.id}").json()["customer_status"] == "Cliente"
+
+    def test_4_sections(self, client, session):
+        """Each section lists company contacts, private people or suppliers."""
+        client_company = make_company(session, "A")
+        supplier = make_company(session, "B", roles=["Proveedor"])
+        make_contact(session, client_company, "Ana")
+        make_contact(session, supplier, "Bruno")
+        client.post("/api/contacts", json={"first_name": "Carla"})
+        client.post("/api/contacts", json={"first_name": "Dario", "supplier_status": "Activo"})
+        names = lambda section: [c["first_name"] for c in client.get(
+            "/api/contacts", params={"section": section}).json()["items"]]
+        assert names("empresas") == ["Ana"]
+        assert names("particulares") == ["Carla"]
+        assert names("proveedores") == ["Bruno", "Dario"]

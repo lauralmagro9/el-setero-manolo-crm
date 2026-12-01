@@ -9,7 +9,8 @@ from el_setero_manolo_app import models as m
 from el_setero_manolo_app.crm.services import invoices as invoices_service
 from el_setero_manolo_app.crm.services.errors import EmailError
 
-from tests.utils.factories import make_company, make_product
+from tests.utils.factories import make_company, make_order, make_product
+from tests.utils.invoice_api import issue_invoice
 
 NEW_COMPANY = {
     "name": "Frutería La Era", "type": ["frutería"], "address": "Calle Mayor 1, Algeciras",
@@ -487,3 +488,96 @@ class TestReadInvoices:
         make_product(session, "Inactivo", is_active=False)
         assert [p["name"] for p in client.get("/api/products").json()] == ["Activo"]
         assert len(client.get("/api/products", params={"active_only": False}).json()) == 2
+
+
+class TestInvoiceFromOrder:
+    """Tests for POST /api/invoices with an existing order."""
+
+    def test_0_the_order_is_reused(self, client, session, issuer):
+        """The invoice links to the order, which gets the agreed price and no copy is created."""
+        product, company = make_product(session), billed_company(session)
+        order = make_order(session, company, product)
+        response = client.post("/api/invoices", json=payload(
+            product, new_company=None, company_id=str(company.id), order_id=str(order.id)))
+        assert response.status_code == 201, response.text
+        orders = client.get("/api/orders").json()["items"]
+        assert [o["id"] for o in orders] == [str(order.id)]
+        assert orders[0]["invoices"][0]["id"] == response.json()["id"]
+        assert float(orders[0]["items"][0]["agreed_unit_price_after_tax"]) == 20
+
+    def test_1_an_order_is_invoiced_only_once(self, client, session, issuer):
+        """A second invoice for the same order is refused."""
+        product, company = make_product(session), billed_company(session)
+        order = make_order(session, company, product)
+        data = payload(product, new_company=None, company_id=str(company.id), order_id=str(order.id))
+        assert client.post("/api/invoices", json=data).status_code == 201
+        assert client.post("/api/invoices", json=data).status_code == 409
+
+    def test_2_other_customer_is_refused(self, client, session, issuer):
+        """The order of one company cannot be invoiced to another or to an individual."""
+        product, company = make_product(session), billed_company(session)
+        order = make_order(session, company, product)
+        other = payload(product, order_id=str(order.id))
+        assert client.post("/api/invoices", json=other).status_code in (400, 422)
+        individual = payload(product, new_company=None, buyer_type="particular", order_id=str(order.id))
+        assert client.post("/api/invoices", json=individual).status_code in (400, 422)
+
+    def test_3_deleting_the_invoice_keeps_the_order(self, client, session, issuer):
+        """An order that existed before the invoice survives its deletion."""
+        product, company = make_product(session), billed_company(session)
+        order = make_order(session, company, product)
+        invoice = client.post("/api/invoices", json=payload(
+            product, new_company=None, company_id=str(company.id), order_id=str(order.id))).json()
+        assert client.delete(f"/api/invoices/{invoice['id']}").status_code == 204
+        assert [o["id"] for o in client.get("/api/orders").json()["items"]] == [str(order.id)]
+
+    def test_4_agreed_price_is_binding(self, client, session, issuer):
+        """A line of an order with an agreed price cannot be invoiced at another price."""
+        product, company = make_product(session), billed_company(session)
+        order = make_order(session, company, product)
+        item = order.items[0]
+        item.agreed_unit_price_after_tax = 15
+        session.commit()
+        data = payload(product, new_company=None, company_id=str(company.id), order_id=str(order.id),
+                       lines=[line(product, order_item_id=str(item.id))])
+        assert client.post("/api/invoices", json=data).status_code in (400, 422)
+        data["lines"] = [line(product, order_item_id=str(item.id), unit_price="15")]
+        assert client.post("/api/invoices", json=data).status_code == 201
+
+    def test_5_each_line_prices_its_order_line(self, client, session, issuer):
+        """With two lines of one product, each order line gets the price of its own invoice line."""
+        product, company = make_product(session), billed_company(session)
+        order = make_order(session, company, product)
+        order.items.append(m.OrderItem(product_id=product.id, quantity=2, unit="kg"))
+        session.commit()
+        first, second = (str(i.id) for i in order.items)
+        data = payload(product, new_company=None, company_id=str(company.id), order_id=str(order.id), lines=[
+            line(product, order_item_id=second, unit_price="12"), line(product, order_item_id=first, unit_price="18")])
+        assert client.post("/api/invoices", json=data).status_code == 201
+        items = client.get("/api/orders").json()["items"][0]["items"]
+        prices = {i["id"]: float(i["agreed_unit_price_after_tax"]) for i in items}
+        assert prices == {first: 18, second: 12}
+
+    def test_6_order_edit_sets_and_keeps_the_price(self, client, session):
+        """Editing an order sets the agreed price, and leaves it alone when it is not sent."""
+        product, company = make_product(session), billed_company(session)
+        order = make_order(session, company, product)
+        sent = {"id": str(order.items[0].id), "product_id": str(product.id), "quantity": "5"}
+        for item in ({**sent, "agreed_unit_price_after_tax": "9.5"}, sent):
+            response = client.patch(f"/api/orders/{order.id}", json={"items": [item]})
+            assert response.status_code == 200, response.text
+            assert float(response.json()["items"][0]["agreed_unit_price_after_tax"]) == 9.5
+
+
+class TestEmailStatus:
+    """Tests for PUT /api/invoices/{id}/email-status."""
+
+    def test_0_marked_by_hand_without_emailing(self, client, session, issuer, sent_emails):
+        """An invoice goes to sent and back to pending, and no email leaves."""
+        invoice = issue_invoice(client, make_product(session))
+        url = f"/api/invoices/{invoice['id']}/email-status"
+        sent = client.put(url, json={"sent": True}).json()
+        assert sent["email_status"] == "sent" and sent["email_sent_at"]
+        pending = client.put(url, json={"sent": False}).json()
+        assert pending["email_status"] == "pending" and pending["email_sent_at"] is None
+        assert sent_emails == []

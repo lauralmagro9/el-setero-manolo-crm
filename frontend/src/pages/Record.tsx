@@ -122,14 +122,18 @@ export default function RecordPage() {
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="Empresa (opcional)">
                   <Select value={fields.company_id} onChange={(e) => setFields({ ...fields, company_id: e.target.value, contact_id: '' })}>
-                    <option value="">Sin asignar</option>
+                    <option value="">Sin empresa</option>
                     {companies.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </Select>
                 </Field>
                 <Field label="Contacto (opcional)">
-                  <Select value={fields.contact_id} disabled={!fields.company_id} onChange={(e) => setFields({ ...fields, contact_id: e.target.value })}>
+                  <Select value={fields.contact_id} onChange={(e) => setFields({ ...fields, contact_id: e.target.value })}>
                     <option value="">—</option>
-                    {fields.company_id && contacts.data?.items.map((c) => <option key={c.id} value={c.id}>{fullName(c.first_name, c.last_name)}</option>)}
+                    {contacts.data?.items.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {fullName(c.first_name, c.last_name)}{fields.company_id ? '' : c.company ? ` (${c.company.name})` : ' (particular)'}
+                      </option>
+                    ))}
                   </Select>
                 </Field>
                 <Field label="Tipo">

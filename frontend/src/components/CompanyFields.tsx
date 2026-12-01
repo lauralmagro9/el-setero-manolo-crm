@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { Controller, useWatch, type UseFormReturn } from 'react-hook-form'
 import { z } from 'zod'
 import { parseAddress } from '@/lib/hooks'
-import { COMPANY_TYPES, CUSTOMER_STATUSES, ROLES, SUPPLIER_STATUSES, type Company } from '@/lib/types'
+import { COMPANY_TYPES, ROLES, type Company } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { Field, Input, Select, Textarea } from './ui'
+import { Field, Input, Textarea } from './ui'
 
 /** Rules for the company fields. With `strict`, roles, type and the fiscal data are mandatory. */
 export function companyShape(strict: boolean) {
@@ -117,13 +117,13 @@ function useAddressSync(form: UseFormReturn<CompanyValues>) {
 }
 
 /** The inputs of a company (including its fiscal data), bound to a parent react-hook-form. */
-export default function CompanyFields({ form, billingRequired = false, hideRoleAndStatus = false, contactInRow = false }: {
+export default function CompanyFields({ form, billingRequired = false, hideRole = false, contactInRow = false }: {
   form: UseFormReturn<CompanyValues>
   billingRequired?: boolean
   /** Put phone, email and website on a single row (for wide containers, e.g. the invoice form). */
   contactInRow?: boolean
   /** Hidden when the company is created from an invoice: it is always created as a customer. */
-  hideRoleAndStatus?: boolean
+  hideRole?: boolean
 }) {
   const { register, control, formState: { errors } } = form
   const { looking, lookup, onBillingChange, onManual } = useAddressSync(form)
@@ -131,7 +131,7 @@ export default function CompanyFields({ form, billingRequired = false, hideRoleA
   return (
     <div className="flex flex-col gap-4">
       <Field label="Nombre comercial *" error={errors.name?.message}><Input {...register('name')} /></Field>
-      {!hideRoleAndStatus && (
+      {!hideRole && (
         <Field label="Rol *" error={errors.roles?.message}>
           <Controller control={control} name="roles" render={({ field }) => <Chips options={ROLES} value={field.value} onChange={field.onChange} />} />
         </Field>
@@ -139,24 +139,6 @@ export default function CompanyFields({ form, billingRequired = false, hideRoleA
       <Field label="Tipo de negocio *" error={errors.type?.message}>
         <Controller control={control} name="type" render={({ field }) => <Chips options={COMPANY_TYPES} value={field.value} onChange={field.onChange} />} />
       </Field>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {!hideRoleAndStatus && (
-          <>
-            <Field label="Estado como cliente">
-              <Select {...register('customer_status')}>
-                <option value="">—</option>
-                {CUSTOMER_STATUSES.map((s) => <option key={s}>{s}</option>)}
-              </Select>
-            </Field>
-            <Field label="Estado como proveedor">
-              <Select {...register('supplier_status')}>
-                <option value="">—</option>
-                {SUPPLIER_STATUSES.map((s) => <option key={s}>{s}</option>)}
-              </Select>
-            </Field>
-          </>
-        )}
-      </div>
       {/* Phone, email and website share one row when there is room (invoice flow) */}
       <div className={cn('grid gap-4', contactInRow ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
         <Field label="Teléfono"><Input type="tel" {...register('phone')} /></Field>

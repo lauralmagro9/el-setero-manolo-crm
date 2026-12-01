@@ -5,6 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
+from .... import enums as e
 from .... import schemas as s
 from ...services import companies as svc
 from ..deps import PageParams, get_db
@@ -15,13 +16,15 @@ router = APIRouter(prefix="/contacts", tags=["contacts"])
 @router.get("", response_model=s.Page[s.ContactOut])
 def list_contacts(
     company_id: uuid.UUID | None = None,
+    section: e.ContactSection | None = None,
     search: str | None = None,
     paging: PageParams = Depends(),
     db: Session = Depends(get_db),
 ):
-    """List contacts, optionally of one company."""
+    """List contacts, optionally of one company or one section of the contacts page."""
     items, total = svc.list_contacts(
-        db, company_id=company_id, search=search, page=paging.page, page_size=paging.page_size
+        db, company_id=company_id, section=section, search=search,
+        page=paging.page, page_size=paging.page_size,
     )
     return s.Page(items=items, total=total, page=paging.page, page_size=paging.page_size)
 

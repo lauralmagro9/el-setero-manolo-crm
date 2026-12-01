@@ -46,6 +46,14 @@ class SupplierStatus(StrEnum):
     INACTIVE = "Inactivo"
 
 
+class ContactSection(StrEnum):
+    """Block of the contacts page a contact is listed in (one can be in several)."""
+
+    COMPANIES = "empresas"
+    PRIVATE = "particulares"
+    SUPPLIERS = "proveedores"
+
+
 class InteractionType(StrEnum):
     """Kind of interaction with a company."""
 

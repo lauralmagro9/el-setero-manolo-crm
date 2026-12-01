@@ -2,19 +2,20 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { CheckCircle2, Download, Pencil, Plus, Search, Trash2, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { useFieldArray, useForm, useWatch, type UseFormReturn } from 'react-hook-form'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { z } from 'zod'
 import CompanyFields, { companyDefaults, companyShape, type CompanyValues } from '@/components/CompanyFields'
 import CompanyForm from '@/components/CompanyForm'
+import ContactPicker from '@/components/ContactPicker'
 import { Button, Card, ErrorMessage, Field, Input, Modal, PageHeader, Select, Spinner, Textarea } from '@/components/ui'
 import {
-  createInvoice, downloadInvoicePdf, downloadTraceabilityPdf, previewInvoice, resendInvoice, useApiMutation, useCompanies,
+  createInvoice, downloadInvoicePdf, downloadTraceabilityPdf, previewInvoice, resendInvoice, useApiMutation, useCompanies, useCompany,
   useInvoiceConfig, useInvoiceTotals, useProducts,
 } from '@/lib/hooks'
 import {
-  BUYER_TYPES, INVOICE_TYPES, type BuyerType, type Company, type Invoice, type InvoicePayload, type InvoiceTotals, type NewCompanyPayload,
+  BUYER_TYPES, INVOICE_TYPES, type BuyerType, type Company, type Invoice, type InvoicePayload, type InvoiceTotals, type NewCompanyPayload, type Order,
 } from '@/lib/types'
-import { blankToNull, cn, todayInput } from '@/lib/utils'
+import { blankToNull, cn, formatDate, todayInput } from '@/lib/utils'
 
 const num = (v: string) => Number(v.replace(',', '.'))
 const positive = (v: string) => v.trim() !== '' && num(v) > 0
@@ -28,6 +29,7 @@ const schema = z.object({
   ...companyShape(false),
   mode: z.enum(['existing', 'new']),
   company_id: z.string(),
+  contact_id: z.string(),
   invoice_type: z.enum(INVOICE_TYPES),
   buyer_type: z.enum(BUYER_TYPES),
   reagp: z.boolean(),
@@ -36,6 +38,7 @@ const schema = z.object({
   operation_date: z.string().min(1, 'Obligatorio'),
   notes: z.string(),
   lines: z.array(z.object({
+    order_item_id: z.string().optional(),
     product_id: z.string().min(1, 'Elige un producto'),
     description: z.string().trim().min(1, 'Obligatorio'),
     unit: z.string().trim().min(1, 'Obligatorio'),
@@ -95,9 +98,10 @@ function toPayload(v: Values): InvoicePayload {
     operation_date: v.operation_date,
     company_id: v.buyer_type === 'empresa' && v.mode === 'existing' ? v.company_id : null,
     new_company: v.buyer_type === 'empresa' && v.mode === 'new' ? (blankToNull(company) as unknown as NewCompanyPayload) : null,
+    contact_id: v.buyer_type === 'particular' ? v.contact_id || null : null,
     notes: v.notes || null,
     lines: v.lines.map((l) => ({
-      product_id: l.product_id, description: l.description, unit: l.unit,
+      order_item_id: l.order_item_id || null, product_id: l.product_id, description: l.description, unit: l.unit,
       quantity: String(num(l.quantity)), unit_price: String(num(l.unit_price)),
     })),
   }
@@ -152,22 +156,32 @@ export default function NewInvoicePage() {
   const [reviewing, setReviewing] = useState<InvoicePayload | null>(null)
   const [reviewTotals, setReviewTotals] = useState<InvoiceTotals | null>(null)
   const [issued, setIssued] = useState<Invoice | null>(null)
-  const [picked, setPicked] = useState<Company | null>(null)
+  // Set when coming from the "Crear factura" button of an order: its customer and lines are filled in
+  const order = (useLocation().state as { order?: Order } | null)?.order
+  const navigate = useNavigate()
+  const orderCompany = useCompany(order?.company_id ?? undefined)
+  const [selected, setPicked] = useState<Company | null>(null)
+  const picked = selected ?? orderCompany.data ?? null
   const [editingBilling, setEditingBilling] = useState(false)
   // First screen: choose the receipt (`kind`, then its option); second screen (`chosen`): its data
   const [kind, setKind] = useState<'vda' | 'reagp' | null>(null)
   const [chosen, setChosen] = useState(false)
   const issue = useApiMutation((data: InvoicePayload) => createInvoice(data))
 
-  const defaults = (): Values => ({
-    ...companyDefaults(), customer_status: 'Cliente', mode: 'existing', company_id: '', invoice_type: 'VDA', buyer_type: 'empresa', reagp: false, traceability: true,
-    issue_date: todayInput(), operation_date: todayInput(), notes: '', lines: [{ ...emptyLine }],
+  const defaults = (from?: Order): Values => ({
+    ...companyDefaults(), customer_status: 'Cliente', mode: 'existing', company_id: from?.company_id ?? '',
+    contact_id: from && !from.company_id ? from.contact_id ?? '' : '', invoice_type: 'VDA', buyer_type: 'empresa', reagp: false, traceability: true,
+    issue_date: todayInput(), operation_date: todayInput(), notes: '',
+    lines: from?.items.length
+      ? from.items.map((i) => ({ order_item_id: i.id, product_id: i.product_id, description: i.product_name, unit: i.unit, quantity: String(Number(i.quantity)), unit_price: '' }))
+      : [{ ...emptyLine }],
   })
-  const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: defaults() })
+  const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: defaults(order) })
   const { register, control, handleSubmit, setValue, reset, formState: { errors } } = form
   const { fields, append, remove } = useFieldArray({ control, name: 'lines' })
   const [mode, invoiceType, buyerType, lines] = useWatch({ control, name: ['mode', 'invoice_type', 'buyer_type', 'lines'] })
   const [reagp, traceability] = useWatch({ control, name: ['reagp', 'traceability'] })
+  const contactId = useWatch({ control, name: 'contact_id' })
   const needsCompany = buyerType === 'empresa'
   const companies = useCompanies({ search, page_size: 6 })
 
@@ -184,6 +198,9 @@ export default function NewInvoicePage() {
   }
   const liveTotals = valid.length > 0 ? live.data : undefined
 
+  /** Order line behind an invoice line, when it has an agreed price (which cannot be changed here). */
+  const agreedLine = (i: number) => order?.items.find((x) => x.id === lines[i]?.order_item_id && x.agreed_unit_price_after_tax)
+
   function chooseMode(next: 'existing' | 'new') {
     setValue('mode', next)
     if (next === 'new') { setPicked(null); setValue('company_id', '') }
@@ -199,11 +216,17 @@ export default function NewInvoicePage() {
     setValue('reagp', next.reagp)
     setValue('buyer_type', next.buyer)
     setValue('traceability', next.traceability ?? false)
+    // The order keeps prices with VAT; the invoice asks for them without it
+    order?.items.forEach((item, i) => {
+      if (item.agreed_unit_price_after_tax && form.getValues(`lines.${i}.order_item_id`) === item.id) {
+        setValue(`lines.${i}.unit_price`, String(Math.round((Number(item.agreed_unit_price_after_tax) / (1 + rate)) * 10000) / 10000))
+      }
+    })
     setChosen(true)
   }
 
   async function review(v: Values) {
-    const payload = toPayload(v)
+    const payload = { ...toPayload(v), order_id: order?.id ?? null }
     setReviewTotals(null)
     setReviewing(payload)
     setReviewTotals(await previewInvoice(payload.lines, payload.invoice_type, payload.reagp).catch(() => null))
@@ -213,7 +236,7 @@ export default function NewInvoicePage() {
     return (
       <>
         <PageHeader title="Factura emitida" />
-        <Result invoice={issued} onNew={() => { reset(defaults()); setPicked(null); setIssued(null); setKind(null); setChosen(false) }} />
+        <Result invoice={issued} onNew={() => { navigate('/crm/facturas/nueva', { replace: true }); reset(defaults()); setPicked(null); setIssued(null); setKind(null); setChosen(false) }} />
       </>
     )
   }
@@ -223,6 +246,13 @@ export default function NewInvoicePage() {
     ? { name: picked.billing_name, taxId: picked.tax_id, address: picked.billing_address }
     : { name: reviewing?.new_company?.billing_name, taxId: reviewing?.new_company?.tax_id, address: reviewing?.new_company?.billing_address }
   const pending = needsCompany && picked && !hasBilling(picked)
+
+  // An order fixes the customer: a company, or an individual
+  const orderBanner = order && (
+    <p className="mb-4 rounded-lg bg-primary-soft p-3 text-sm">
+      Factura del pedido de <b>{order.company?.name ?? 'un particular'}</b> del {formatDate(order.requested_at.slice(0, 10))}.
+    </p>
+  )
 
   if (!chosen) {
     const options = kind === 'vda'
@@ -234,13 +264,16 @@ export default function NewInvoicePage() {
           { label: 'Con trazabilidad', hint: 'Recibo y documento de trazabilidad', pick: () => choose({ reagp: true, buyer: 'empresa', traceability: true }) },
           { label: 'Sin trazabilidad', hint: 'Solo el recibo', pick: () => choose({ reagp: true, buyer: 'empresa' }) },
         ]
+    const allowed = options.filter((o) => !order || (order.company_id ? o.label !== 'Particular' : o.label === 'Particular'))
+    const kinds = order && !order.company_id ? ['vda' as const] : (['vda', 'reagp'] as const)
     return (
       <>
         <PageHeader title="Nueva factura" actions={<Link to="/crm/facturas"><Button variant="ghost">Volver a facturas</Button></Link>} />
+        {orderBanner}
         <Card className="mx-auto flex w-full max-w-xl flex-col gap-4">
           <h2 className="font-semibold">1. Tipo de recibo</h2>
           <div className="flex gap-2">
-            {(['vda', 'reagp'] as const).map((k) => (
+            {kinds.map((k) => (
               <button type="button" key={k} aria-pressed={kind === k} onClick={() => setKind(k)} className={choice(kind === k)}>
                 {k === 'vda' ? 'Recibo VDA' : 'Recibo REAGP'}
               </button>
@@ -250,7 +283,7 @@ export default function NewInvoicePage() {
             <>
               <h2 className="font-semibold">2. {kind === 'vda' ? '¿A quién?' : '¿Con trazabilidad?'}</h2>
               <div className="grid gap-2 sm:grid-cols-2">
-                {options.map((o) => (
+                {allowed.map((o) => (
                   <button type="button" key={o.label} onClick={o.pick} className="flex min-h-16 flex-col rounded-lg border border-border bg-card px-3 py-2 text-left hover:border-primary">
                     <span className="font-medium">{o.label}</span>
                     <span className="text-xs text-muted">{o.hint}</span>
@@ -267,6 +300,7 @@ export default function NewInvoicePage() {
   return (
     <>
       <PageHeader title="Nueva factura" actions={<Link to="/crm/facturas"><Button variant="ghost">Volver a facturas</Button></Link>} />
+      {orderBanner}
       <form onSubmit={handleSubmit(review)} className="flex flex-col gap-6">
         <Card className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -289,21 +323,28 @@ export default function NewInvoicePage() {
           </div>
         </Card>
 
+        {!needsCompany && (
+          <Card className="flex flex-col gap-3">
+            <h2 className="font-semibold">Cliente particular</h2>
+            <ContactPicker value={contactId} onChange={(id) => setValue('contact_id', id)} />
+          </Card>
+        )}
+
         {needsCompany && (
           <Card className="flex flex-col gap-4">
             <h2 className="font-semibold">Cliente</h2>
-            <div className="flex gap-2">
+            {!order && <div className="flex gap-2">
               {(['existing', 'new'] as const).map((m) => (
                 <button type="button" key={m} onClick={() => chooseMode(m)}
                   className={cn('min-h-11 flex-1 rounded-lg border px-3 text-sm font-medium', mode === m ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card')}>
                   {m === 'existing' ? 'Empresa existente' : 'Empresa nueva'}
                 </button>
               ))}
-            </div>
+            </div>}
 
             {mode === 'existing' && (
               <div className="flex flex-col gap-3">
-                <div className="relative">
+                {!order && <><div className="relative">
                   <Search className="absolute top-3.5 left-3 size-4 text-muted" />
                   <Input className="pl-9" placeholder="Buscar empresa por nombre, ciudad o NIF…" value={search} onChange={(e) => setSearch(e.target.value)} />
                 </div>
@@ -316,7 +357,7 @@ export default function NewInvoicePage() {
                     </button>
                   ))}
                   {companies.data?.items.length === 0 && <p className="text-sm text-muted">Sin resultados. Prueba con «Empresa nueva».</p>}
-                </div>
+                </div></>}
                 {errors.company_id && <p className="text-xs text-danger">{errors.company_id.message}</p>}
                 {picked && (
                   <div className="flex flex-col gap-1 rounded-lg border border-border p-3 text-sm">
@@ -340,7 +381,7 @@ export default function NewInvoicePage() {
             {mode === 'new' && (
               <>
                 <p className="text-sm text-muted">Se creará la empresa como cliente con estos datos. Los de facturación son obligatorios.</p>
-                <CompanyFields form={form as unknown as UseFormReturn<CompanyValues>} billingRequired hideRoleAndStatus contactInRow />
+                <CompanyFields form={form as unknown as UseFormReturn<CompanyValues>} billingRequired hideRole contactInRow />
               </>
             )}
           </Card>
@@ -354,6 +395,11 @@ export default function NewInvoicePage() {
                 <Field label="Producto *" error={errors.lines?.[i]?.product_id?.message}>
                   <Select {...register(`lines.${i}.product_id`, {
                     onChange: (e) => {
+                      // Another product is no longer that line of the order, nor has its price
+                      if (lines[i]?.order_item_id) {
+                        if (agreedLine(i)) setValue(`lines.${i}.unit_price`, '')
+                        setValue(`lines.${i}.order_item_id`, undefined)
+                      }
                       const p = products.data?.find((x) => x.id === e.target.value)
                       if (p) {
                         setValue(`lines.${i}.unit`, p.base_unit)
@@ -368,7 +414,14 @@ export default function NewInvoicePage() {
                 <Field label="Descripción en la factura *" error={errors.lines?.[i]?.description?.message}><Input {...register(`lines.${i}.description`)} /></Field>
                 <Field label="Cantidad *" error={errors.lines?.[i]?.quantity?.message}><Input inputMode="decimal" {...register(`lines.${i}.quantity`)} /></Field>
                 <Field label="Unidad *" error={errors.lines?.[i]?.unit?.message}><Input list="units" {...register(`lines.${i}.unit`)} /></Field>
-                <Field label={withVat ? 'Precio por unidad (sin IVA) *' : 'Precio por unidad *'} error={errors.lines?.[i]?.unit_price?.message}><Input inputMode="decimal" placeholder="0,00" {...register(`lines.${i}.unit_price`)} /></Field>
+                <Field label={withVat ? 'Precio por unidad (sin IVA) *' : 'Precio por unidad *'} error={errors.lines?.[i]?.unit_price?.message}>
+                  <Input inputMode="decimal" placeholder="0,00" readOnly={!!agreedLine(i)} {...register(`lines.${i}.unit_price`)} />
+                  {order && lines[i]?.order_item_id && (
+                    <span className="text-xs font-normal text-muted">
+                      {agreedLine(i) ? 'Precio acordado en el pedido.' : 'El pedido no tiene precio: el que pongas se guardará en él.'}
+                    </span>
+                  )}
+                </Field>
                 <div className="flex items-end justify-between">
                   <span className="text-sm">{withVat ? 'Total sin IVA' : 'Total'}: <b>{lineAmount(i)}</b></span>
                   {fields.length > 1 && (

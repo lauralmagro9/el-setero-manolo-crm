@@ -34,7 +34,8 @@ def _quantity(item: dict) -> Decimal | None:
 def missing_fields(draft: m.OrderDraft) -> list[str]:
     """Return what still prevents the draft from becoming an order (in Spanish, for the user)."""
     missing = []
-    if draft.company_id is None:
+    # A contact without company is a private customer: the order needs no company
+    if draft.company_id is None and draft.contact_id is None:
         missing.append("la empresa del pedido")
     if not draft.items:
         missing.append("los productos del pedido")

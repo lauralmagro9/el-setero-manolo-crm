@@ -24,18 +24,22 @@ export default function InteractionItem({ item, showCompany = true }: { item: In
         <span className="text-muted">{formatDateTime(item.occurred_at)}</span>
         <Badge tone={statusTone[item.processing_status]}>{item.processing_status}</Badge>
       </div>
-      {showCompany && item.company && (
+      {showCompany && (item.company ? (
         <Link to={`/crm/empresas/${item.company.id}`} className="font-medium text-primary underline-offset-2 hover:underline">
           {item.company.name}
           {item.contact && ` · ${fullName(item.contact.first_name, item.contact.last_name)}`}
         </Link>
-      )}
+      ) : item.contact && (
+        <Link to={`/crm/contactos/${item.contact.id}`} className="font-medium text-primary underline-offset-2 hover:underline">
+          {fullName(item.contact.first_name, item.contact.last_name)}
+        </Link>
+      ))}
       {item.summary && <p>{item.summary}</p>}
       {item.transcript && (
         <blockquote className="whitespace-pre-wrap rounded-lg border-l-4 border-accent bg-primary-soft p-3 text-sm">{item.transcript}</blockquote>
       )}
       {item.notes && <p className="text-sm text-muted">{item.notes}</p>}
-      {!item.company_id && (
+      {!item.company_id && !item.contact_id && (
         <div className="flex flex-wrap gap-2 pt-1">
           <Badge tone="yellow">Sin asignar</Badge>
           <Select className="min-w-0 flex-1 py-1.5 text-sm" value={companyId} onChange={(e) => setCompanyId(e.target.value)} aria-label="Asignar empresa">

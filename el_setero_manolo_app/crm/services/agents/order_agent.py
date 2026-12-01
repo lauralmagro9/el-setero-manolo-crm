@@ -80,7 +80,9 @@ class OrderToolbox:
     def _tool_find_contact(self, name: str) -> dict:
         """Fuzzy search over contacts (person or company name) and companies."""
         scored = []
-        contacts = self.session.scalars(select(m.Contact)).unique().all()
+        # Private customers are left out: the agent never guesses one from a name (see _resolve_customer)
+        with_company = select(m.Contact).where(m.Contact.company_id.is_not(None))
+        contacts = self.session.scalars(with_company).unique().all()
         for contact in contacts:
             full_name = f"{contact.first_name} {contact.last_name or ''}".strip()
             score = max(match_score(name, full_name), match_score(name, contact.first_name),
@@ -118,7 +120,7 @@ class OrderToolbox:
         candidates = self._ranked(scored)
         return {"candidates": candidates, "ambiguous": len(_top_tier(candidates)) > 1}
 
-    def _tool_create_order(self, company_id: str, items: list, contact_id: str | None = None,
+    def _tool_create_order(self, company_id: str | None, items: list, contact_id: str | None = None,
                            delivery_date: str | None = None) -> dict:
         """Create the order and its lines, attributed to the agent and to the voice note."""
         if self.flag_reason:
@@ -127,8 +129,10 @@ class OrderToolbox:
             return {"error": "Ya se ha guardado un borrador para esta nota: no se crea el pedido"}
         if self.order_id:
             return {"error": "Ya se ha creado un pedido para esta nota"}
+        if not company_id and not self._is_private(uuid.UUID(contact_id) if contact_id else None):
+            return {"error": "Falta el cliente del pedido"}
         order = orders_svc.create_order(
-            self.session, company_id=uuid.UUID(company_id),
+            self.session, company_id=uuid.UUID(company_id) if company_id else None,
             contact_id=uuid.UUID(contact_id) if contact_id else None,
             delivery_date=date.fromisoformat(delivery_date) if delivery_date else None,
             items=[{"product_id": uuid.UUID(i["product_id"]), "quantity": Decimal(str(i["quantity"])),
@@ -146,6 +150,11 @@ class OrderToolbox:
             return None
         return record_id if record_id and self.session.get(model, record_id) else None
 
+    def _is_private(self, contact_id: uuid.UUID | None) -> bool:
+        """True when the id is of an existing contact without company."""
+        contact = self.session.get(m.Contact, contact_id) if contact_id else None
+        return contact is not None and contact.company_id is None
+
     def _tool_save_order_draft(self, items: list, reason: str, company_id: str | None = None,
                                contact_id: str | None = None, delivery_date: str | None = None) -> dict:
         """Save an incomplete order for the user to complete; whatever is not certain stays empty."""
@@ -155,7 +164,7 @@ class OrderToolbox:
             return {"error": "Ya se ha guardado un borrador para esta nota"}
         company = self._known_id(m.Company, company_id)
         contact = self._known_id(m.Contact, contact_id)
-        if contact and (company is None or self.session.get(m.Contact, contact).company_id != company):
+        if contact and self.session.get(m.Contact, contact).company_id != company:
             contact = None
         lines = []
         for item in items:
@@ -251,6 +260,13 @@ def _pick_customer(toolbox: OrderToolbox, person: str | None, business: str | No
 
 def _resolve_customer(toolbox: OrderToolbox, extraction: s.NoteExtraction) -> Customer:
     """Return the customer of the note, taking into account the company the note may already be assigned to."""
+    chosen = toolbox.interaction.contact
+    if chosen and chosen.company_id is None:
+        # The user said who the private customer is: only a business named in the note contradicts it
+        business = _clean(extraction.company_name)
+        if business and _pick_customer(toolbox, None, business).company_id:
+            return Customer(problem=f"la nota está asignada a un particular pero habla de «{business}»")
+        return Customer(contact_id=str(chosen.id))
     found = _pick_customer(toolbox, _clean(extraction.contact_name), _clean(extraction.company_name))
     linked = toolbox.interaction.company_id
     if linked and found.company_id and str(linked) != found.company_id:

@@ -23,17 +23,23 @@ export default function OrderLinkForm({ interactionId, companyId, contactId, ord
   const [status, setStatus] = useState<OrderStatus>(order?.status ?? 'Nuevo')
   const [notes, setNotes] = useState(order?.notes ?? '')
   const [items, setItems] = useState<EditableItem[]>(
-    (order?.items ?? []).map((i) => ({ id: i.id, product_id: i.product_id, quantity: String(Number(i.quantity)), unit: i.unit })),
+    (order?.items ?? []).map((i) => ({ id: i.id, product_id: i.product_id, quantity: String(Number(i.quantity)), unit: i.unit,
+      price: i.agreed_unit_price_after_tax ? String(Number(i.agreed_unit_price_after_tax)) : '',
+    })),
   )
+  // A private customer (an order without company, or a note with only a contact) accepts any contact
+  const individual = order ? !order.company_id : !companyId && !!contactId
   const companies = useCompanies({ page_size: 100 })
   const contacts = useContacts({ company_id: company || undefined })
 
   const mutation = useApiMutation(async () => {
-    const link = { company_id: company, contact_id: contact || null }
+    const link = { ...(individual ? {} : { company_id: company }), contact_id: contact || null }
     if (order) {
       await saveOrder(order.id, {
         ...link, requested_delivery_date: delivery || null, status, notes: notes || null,
-        items: items.map((i) => ({ id: i.id, product_id: i.product_id, quantity: i.quantity, unit: i.unit || null })),
+        items: items.map((i) => ({
+          id: i.id, product_id: i.product_id, quantity: i.quantity, unit: i.unit || null, agreed_unit_price_after_tax: i.price || null,
+        })),
       })
     }
     if (interactionId) await saveInteraction(interactionId, link)
@@ -44,21 +50,23 @@ export default function OrderLinkForm({ interactionId, companyId, contactId, ord
       onSubmit={(e) => { e.preventDefault(); mutation.mutate(undefined, { onSuccess: onDone }) }}
       className="flex flex-col gap-4"
     >
-      <Field label="Empresa *">
-        <Select value={company} onChange={(e) => { setCompany(e.target.value); setContact('') }} required>
-          <option value="">Elige una empresa…</option>
-          {companies.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </Select>
-      </Field>
+      {!individual && (
+        <Field label="Empresa *">
+          <Select value={company} onChange={(e) => { setCompany(e.target.value); setContact('') }} required>
+            <option value="">Elige una empresa…</option>
+            {companies.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </Select>
+        </Field>
+      )}
       <Field label="Contacto">
         <Select value={contact} onChange={(e) => setContact(e.target.value)}>
           <option value="">—</option>
-          {company && contacts.data?.items.map((c) => <option key={c.id} value={c.id}>{fullName(c.first_name, c.last_name)}</option>)}
+          {(company || individual) && contacts.data?.items.map((c) => <option key={c.id} value={c.id}>{fullName(c.first_name, c.last_name)}</option>)}
         </Select>
       </Field>
       {order && (
         <>
-          <ItemsEditor items={items} onChange={setItems} />
+          <ItemsEditor items={items} onChange={setItems} withPrice />
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Fecha de entrega"><Input type="date" value={delivery} onChange={(e) => setDelivery(e.target.value)} /></Field>
             <Field label="Estado">
@@ -71,7 +79,7 @@ export default function OrderLinkForm({ interactionId, companyId, contactId, ord
         </>
       )}
       <ErrorMessage error={mutation.error} />
-      <Button type="submit" loading={mutation.isPending} disabled={!company || (!!order && !itemsAreComplete(items))}>Guardar cambios</Button>
+      <Button type="submit" loading={mutation.isPending} disabled={(!company && !individual) || (!!order && !itemsAreComplete(items))}>Guardar cambios</Button>
     </form>
   )
 }

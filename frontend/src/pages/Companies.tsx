@@ -2,9 +2,10 @@ import { Plus, Search } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import CompanyForm from '@/components/CompanyForm'
-import { Badge, Button, Card, EmptyState, ErrorMessage, Input, Modal, PageHeader, Select, Spinner } from '@/components/ui'
+import { Button, Card, EmptyState, ErrorMessage, Input, Modal, PageHeader, Select, Spinner } from '@/components/ui'
 import { useCompanies } from '@/lib/hooks'
 import { COMPANY_TYPES, CUSTOMER_STATUSES, ROLES, type Company } from '@/lib/types'
+import { fullName } from '@/lib/utils'
 
 export default function CompaniesPage() {
   const navigate = useNavigate()
@@ -52,14 +53,20 @@ export default function CompaniesPage() {
           <div className="hidden overflow-hidden rounded-xl border border-border bg-card md:block">
             <table className="w-full text-left text-sm">
               <thead className="bg-primary-soft text-muted">
-                <tr><th className="p-3">Nombre</th><th className="p-3">Tipo</th><th className="p-3">Estado</th><th className="p-3">Ciudad</th><th className="p-3">Teléfono</th></tr>
+                <tr><th className="p-3">Nombre</th><th className="p-3">Tipo</th><th className="p-3">Contacto principal</th><th className="p-3">Ciudad</th><th className="p-3">Teléfono</th></tr>
               </thead>
               <tbody>
                 {data.items.map((c: Company) => (
                   <tr key={c.id} onClick={() => navigate(`/crm/empresas/${c.id}`)} className="cursor-pointer border-t border-border hover:bg-primary-soft">
                     <td className="p-3 font-medium">{c.name}</td>
                     <td className="p-3 capitalize">{c.type.join(', ')}</td>
-                    <td className="p-3">{c.customer_status && <Badge tone="green">{c.customer_status}</Badge>}</td>
+                    <td className="p-3">
+                      {c.primary_contact ? (
+                        <Link to={`/crm/contactos/${c.primary_contact.id}`} onClick={(e) => e.stopPropagation()} className="text-primary hover:underline">
+                          {fullName(c.primary_contact.first_name, c.primary_contact.last_name)}
+                        </Link>
+                      ) : <span className="text-muted">—</span>}
+                    </td>
                     <td className="p-3">{c.city}</td>
                     <td className="p-3">{c.phone}</td>
                   </tr>
@@ -74,7 +81,7 @@ export default function CompaniesPage() {
                 <Card className="flex flex-col gap-1">
                   <span className="font-semibold">{c.name}</span>
                   <span className="text-sm capitalize text-muted">{c.type.join(', ')}{c.city && ` · ${c.city}`}</span>
-                  {c.customer_status && <div><Badge tone="green">{c.customer_status}</Badge></div>}
+                  {c.primary_contact && <span className="text-sm">Contacto principal: {fullName(c.primary_contact.first_name, c.primary_contact.last_name)}</span>}
                 </Card>
               </Link>
             ))}

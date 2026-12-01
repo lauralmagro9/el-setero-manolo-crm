@@ -2,9 +2,13 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useEffect, useState } from 'react'
 import { api, apiBlob, qs } from './api'
 import type {
-  Alert, Article, ArticleStatus, Company, CompanyDetail, Contact, CustomerStatus, Dashboard, Interaction, Invoice,
-  InvoiceConfig, InvoicePayload, InvoiceTotals, InvoiceType, Order, OrderAgentRun, OrderDraft, Page, PreviewLinePayload, Product, VoiceMemo,
+  Alert, Article, ArticleStatus, Company, CompanyDetail, Contact, ContactSection, CustomerStatus, Dashboard, Interaction, Invoice,
+  InvoiceConfig, InvoicePayload, InvoiceTotals, InvoiceType, Order, OrderAgentRun, OrderDraft, Page, PreviewLinePayload, Product, SalesSummary, VoiceMemo,
 } from './types'
+
+export function useSalesSummary() {
+  return useQuery({ queryKey: ['dashboard', 'sales'], queryFn: () => api<SalesSummary>('/dashboard/sales') })
+}
 
 export function useDashboard() {
   return useQuery({ queryKey: ['dashboard'], queryFn: () => api<Dashboard>('/dashboard') })
@@ -39,7 +43,7 @@ export function useCompany(id: string | undefined) {
   })
 }
 
-export function useContacts(params: { company_id?: string; search?: string; page?: number }) {
+export function useContacts(params: { company_id?: string; section?: ContactSection; search?: string; page?: number }) {
   return useQuery({
     queryKey: ['contacts', params],
     queryFn: () => api<Page<Contact>>(`/contacts${qs({ ...params, page_size: 100 })}`),
@@ -181,6 +185,15 @@ export const previewInvoice = (lines: PreviewLinePayload[], invoice_type?: Invoi
 export const createInvoice = (data: InvoicePayload) =>
   api<Invoice>('/invoices', { method: 'POST', json: data })
 
+export const setInvoiceContact = (id: string, contact_id: string | null) =>
+  api<Invoice>(`/invoices/${id}/contact`, { method: 'PUT', json: { contact_id } })
+
+export const setInvoicePaid = (id: string, paid: boolean) =>
+  api<Invoice>(`/invoices/${id}/payment`, { method: 'PUT', json: { paid } })
+
+export const setInvoiceEmailStatus = (id: string, sent: boolean) =>
+  api<Invoice>(`/invoices/${id}/email-status`, { method: 'PUT', json: { sent } })
+
 export const resendInvoice = (id: string) => api<Invoice>(`/invoices/${id}/send`, { method: 'POST' })
 
 /** Download the PDF of an invoice (the API needs the token, so a plain link would not work). */
@@ -209,6 +222,10 @@ export const saveCompany = (id: string | undefined, data: Partial<Company>) =>
   id
     ? api<CompanyDetail>(`/companies/${id}`, { method: 'PATCH', json: data })
     : api<CompanyDetail>('/companies', { method: 'POST', json: data })
+
+export function useContact(id: string | undefined) {
+  return useQuery({ queryKey: ['contacts', id], queryFn: () => api<Contact>(`/contacts/${id}`), enabled: !!id })
+}
 
 export const saveContact = (id: string | undefined, data: Partial<Contact>) =>
   id
@@ -248,7 +265,7 @@ export const markAllAlertsRead = () => api<{ unread: number }>('/alerts/read-all
 export const processPendingNotes = () => api<OrderAgentRun>('/agents/process-pending', { method: 'POST' })
 
 
-export interface OrderFilters { status?: string; company_id?: string; page?: number }
+export interface OrderFilters { status?: string; company_id?: string; contact_id?: string; page?: number }
 
 export function useOrders(filters: OrderFilters) {
   return useQuery({
@@ -265,6 +282,9 @@ export function useOrder(id: string | null | undefined) {
 export function useInteraction(id: string | null | undefined) {
   return useQuery({ queryKey: ['interaction', id], queryFn: () => api<Interaction>(`/interactions/${id}`), enabled: !!id })
 }
+
+export const createOrder = (data: Record<string, unknown>) =>
+  api<Order>('/orders', { method: 'POST', json: data })
 
 export const saveOrder = (id: string, data: Record<string, unknown>) =>
   api<Order>(`/orders/${id}`, { method: 'PATCH', json: data })

@@ -3,6 +3,7 @@ import {
   forwardRef, useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode,
   type SelectHTMLAttributes, type TextareaHTMLAttributes,
 } from 'react'
+import { createPortal } from 'react-dom'
 import { cn } from '@/lib/utils'
 
 const field =
@@ -33,6 +34,19 @@ export function Button({
       {loading && <Loader2 className="size-4 animate-spin" />}
       {children}
     </button>
+  )
+}
+
+/** Compact dropdown that shows a status with its colour and changes it in place (table rows). */
+export function StatusSelect({ tone, className, children, ...props }: SelectHTMLAttributes<HTMLSelectElement> & { tone: Tone }) {
+  return (
+    <select
+      className={cn('min-h-9 cursor-pointer rounded-full border border-transparent px-2 text-xs font-medium disabled:opacity-60 ' +
+        'focus:outline-none focus:ring-2 focus:ring-primary [&>option]:bg-card [&>option]:text-foreground', tones[tone], className)}
+      {...props}
+    >
+      {children}
+    </select>
   )
 }
 
@@ -108,15 +122,20 @@ export function PageHeader({ title, actions }: { title: string; actions?: ReactN
   )
 }
 
-/** Dialog: a bottom sheet on phones, a centred panel on larger screens. */
+/**
+ * Dialog: a bottom sheet on phones, a centred panel on larger screens.
+ * It is rendered in `document.body` and keeps its submit events to itself, so a form inside it can be
+ * opened from another form without nesting them (a nested form reloads the page when sent).
+ */
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center" onClick={onClose}>
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center" onClick={onClose}
+      onSubmit={(e) => e.stopPropagation()}>
       <div
         role="dialog" aria-modal="true" aria-label={title}
         className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-background p-5 sm:max-w-xl sm:rounded-2xl"
@@ -124,10 +143,11 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
       >
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-xl font-bold">{title}</h2>
-          <button onClick={onClose} aria-label="Cerrar" className="rounded-lg p-2 hover:bg-primary-soft"><X className="size-5" /></button>
+          <button type="button" onClick={onClose} aria-label="Cerrar" className="rounded-lg p-2 hover:bg-primary-soft"><X className="size-5" /></button>
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

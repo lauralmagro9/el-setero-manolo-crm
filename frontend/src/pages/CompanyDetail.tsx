@@ -6,6 +6,7 @@ import DeleteButton from '@/components/DeleteButton'
 import ContactForm from '@/components/ContactForm'
 import InteractionForm from '@/components/InteractionForm'
 import InteractionItem from '@/components/InteractionItem'
+import OrderSection from '@/components/OrderSection'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Modal, Spinner } from '@/components/ui'
 import { deleteContact, useApiMutation, useCompany, useInteractions } from '@/lib/hooks'
 import type { Contact } from '@/lib/types'
@@ -71,7 +72,7 @@ export default function CompanyDetailPage() {
             {company.contacts.map((c) => (
               <Card key={c.id} className="flex items-start justify-between gap-2">
                 <div className="text-sm">
-                  <p className="font-semibold">{fullName(c.first_name, c.last_name)} {c.is_primary && <Badge tone="yellow">Principal</Badge>}</p>
+                  <p className="font-semibold"><Link to={`/crm/contactos/${c.id}`} className="hover:underline">{fullName(c.first_name, c.last_name)}</Link> {c.is_primary && <Badge tone="yellow">Principal</Badge>}</p>
                   {c.position && <p className="text-muted">{c.position}</p>}
                   {c.phone && <a href={`tel:${c.phone}`} className="block">{c.phone}</a>}
                   {c.email && <a href={`mailto:${c.email}`} className="block">{c.email}</a>}
@@ -89,6 +90,8 @@ export default function CompanyDetailPage() {
         )}
         <ErrorMessage error={remove.error} />
       </section>
+
+      <OrderSection key={company.id} companyId={company.id} />
 
       <section>
         <div className="mb-3 flex items-center justify-between">

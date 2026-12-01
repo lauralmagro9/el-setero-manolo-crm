@@ -54,6 +54,8 @@ signature_label = "Firma del titular de la explotación"
 vat_rate = 0.10
 # Series that can be issued today; the others exist in the database but are not offered yet
 enabled_types = ["VDA"]
+# Status (value of OrderStatus) of the order created with each invoice: the sale is already made
+order_status = "Entregado"
 # One sequence per series and year, with these many digits; the format of each series is below
 sequence_digits = 4
 # Used by the series not listed in [invoicing.number_formats]

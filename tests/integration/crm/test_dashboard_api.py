@@ -1,8 +1,23 @@
 """Tests for the dashboard endpoint."""
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
-from tests.utils.factories import make_company, make_interaction, make_lot
+from el_setero_manolo_app.crm.services.dashboard import get_sales_summary
+
+from tests.utils.factories import make_company, make_interaction, make_lot, make_order, make_product
+from tests.utils.invoice_api import issue_invoice
+
+
+# A Wednesday: its week starts on Monday the 16th
+TODAY = date(2026, 11, 18)
+
+
+def add_order(session, company, product, delivered_on, status="Entregado", price="10"):
+    """Insert an order of 5 kg delivered on `delivered_on`, at `price` per kg."""
+    order = make_order(session, company, product, status=status, requested_delivery_date=delivered_on)
+    order.items[0].agreed_unit_price_after_tax = price
+    session.commit()
+    return order
 
 
 class TestDashboard:
@@ -49,3 +64,42 @@ class TestDashboard:
         body = client.get("/api/dashboard").json()
         assert [x["product_name"] for x in body["expiring_lots"]] == ["Caduca pronto"]
         assert [x["product_name"] for x in body["low_stock_lots"]] == ["Casi agotado"]
+
+
+class TestSalesSummary:
+    """Tests for the sales overview (get_sales_summary and /api/dashboard/sales)."""
+
+    def test_0_week_and_month_add_delivered_orders(self, session):
+        """Only delivered orders dated inside each period add up."""
+        company, product = make_company(session), make_product(session)
+        add_order(session, company, product, date(2026, 11, 16))
+        add_order(session, company, product, date(2026, 11, 3))
+        add_order(session, company, product, date(2026, 10, 31))
+        add_order(session, company, product, date(2026, 11, 17), status="Cancelado")
+        summary = get_sales_summary(session, today=TODAY)
+        assert (summary.week.start, summary.week.total, summary.week.orders) == (date(2026, 11, 16), 50, 1)
+        assert (summary.month.start, summary.month.total, summary.month.orders) == (date(2026, 11, 1), 100, 2)
+
+    def test_1_unpriced_line_is_reported(self, session):
+        """An order without agreed price adds nothing and is counted as incomplete."""
+        company, product = make_company(session), make_product(session)
+        add_order(session, company, product, TODAY, price=None)
+        week = get_sales_summary(session, today=TODAY).week
+        assert (week.total, week.orders, week.orders_missing_price) == (0, 1, 1)
+
+    def test_2_undelivered_orders(self, session):
+        """Orders neither delivered nor cancelled are waiting to be delivered."""
+        company, product = make_company(session), make_product(session)
+        for status in ("Nuevo", "Confirmado", "Entregado", "Cancelado"):
+            add_order(session, company, product, TODAY, status=status)
+        summary = get_sales_summary(session, today=TODAY)
+        assert (summary.undelivered_orders, summary.undelivered_total) == (2, 100)
+
+    def test_3_outstanding_until_paid(self, client, session, issuer):
+        """An unpaid invoice is outstanding until it is marked as paid."""
+        invoice = issue_invoice(client, make_product(session))
+        body = client.get("/api/dashboard/sales").json()
+        assert (body["outstanding_invoices"], float(body["outstanding_total"])) == (1, 200)
+        client.put(f"/api/invoices/{invoice['id']}/payment", json={"paid": True})
+        body = client.get("/api/dashboard/sales").json()
+        assert (body["outstanding_invoices"], float(body["outstanding_total"])) == (0, 0)

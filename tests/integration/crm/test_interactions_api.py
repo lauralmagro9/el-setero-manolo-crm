@@ -62,3 +62,23 @@ class TestInteractions:
     def test_5_missing_interaction_is_404(self, client):
         """An unknown id returns 404."""
         assert client.get(f"/api/interactions/{uuid.uuid4()}").status_code == 404
+
+
+class TestPrivateContactInteractions:
+    """Tests for interactions with a contact that has no company."""
+
+    def test_0_created_with_only_a_contact(self, client):
+        """A private contact is enough; the interaction is listed under them and is not unassigned."""
+        contact = client.post("/api/contacts", json={"first_name": "Carla"}).json()
+        response = client.post("/api/interactions", json={
+            "contact_id": contact["id"], "type": "Llamada", "summary": "Pregunta por boletus"})
+        assert response.status_code == 201, response.text
+        assert response.json()["company_id"] is None
+        mine = client.get("/api/interactions", params={"contact_id": contact["id"]}).json()
+        assert mine["total"] == 1
+        assert client.get("/api/interactions", params={"unassigned": True}).json()["total"] == 0
+
+    def test_1_somebody_is_mandatory(self, client):
+        """Without company nor contact the interaction is refused."""
+        response = client.post("/api/interactions", json={"type": "Llamada", "summary": "x"})
+        assert response.status_code == 422

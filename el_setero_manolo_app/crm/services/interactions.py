@@ -40,7 +40,7 @@ def list_interactions(
     if source:
         query = query.where(m.Interaction.source == source)
     if unassigned:
-        query = query.where(m.Interaction.company_id.is_(None))
+        query = query.where(m.Interaction.company_id.is_(None), m.Interaction.contact_id.is_(None))
     if search:
         like = f"%{search.strip()}%"
         query = query.where(or_(

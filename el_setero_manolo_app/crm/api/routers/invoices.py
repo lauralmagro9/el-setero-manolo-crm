@@ -7,9 +7,8 @@ from sqlalchemy.orm import Session
 
 from .... import enums as e
 from .... import schemas as s
-from .... import models as m
-from ...services import deletion
 from ...services import invoices as svc
+from ...services import payments as payments_svc
 from ...services.invoice_pdf import render_invoice_pdf, render_traceability_pdf
 from ..auth import AuthUser, current_user
 from ..deps import PageParams, get_db
@@ -61,6 +60,25 @@ def get_invoice(invoice_id: uuid.UUID, db: Session = Depends(get_db)):
     return svc.to_out(svc.get_invoice(db, invoice_id))
 
 
+@router.put("/{invoice_id}/contact", response_model=s.InvoiceOut)
+def set_contact(invoice_id: uuid.UUID, data: s.InvoiceContactIn, db: Session = Depends(get_db)):
+    """Associate a receipt to an individual with a contact."""
+    return svc.to_out(svc.set_contact(db, invoice_id, data.contact_id))
+
+
+@router.put("/{invoice_id}/payment", response_model=s.InvoiceOut)
+def set_payment(invoice_id: uuid.UUID, data: s.InvoicePaymentIn, db: Session = Depends(get_db)):
+    """Mark an invoice as paid or pending payment."""
+    payments_svc.set_paid(db, svc.get_invoice(db, invoice_id).id, data.paid)
+    return svc.to_out(svc.get_invoice(db, invoice_id))
+
+
+@router.put("/{invoice_id}/email-status", response_model=s.InvoiceOut)
+def set_email_status(invoice_id: uuid.UUID, data: s.InvoiceEmailStatusIn, db: Session = Depends(get_db)):
+    """Mark an invoice as sent or pending without emailing it."""
+    return svc.to_out(svc.set_email_status(db, invoice_id, data.sent))
+
+
 @router.post("/{invoice_id}/send", response_model=s.InvoiceOut)
 def send_invoice(invoice_id: uuid.UUID, db: Session = Depends(get_db)):
     """Email the invoice again (after a failure, or when it was pending)."""
@@ -89,5 +107,5 @@ def download_traceability(invoice_id: uuid.UUID, db: Session = Depends(get_db)):
 
 @router.delete("/{invoice_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_invoice(invoice_id: uuid.UUID, db: Session = Depends(get_db)):
-    """Delete an invoice with its lines and payments (soft delete: it disappears from the app but stays in the database)."""
-    deletion.delete_record(db, m.Invoice, invoice_id)
+    """Delete an invoice with its lines, payments and order (soft delete: it disappears from the app but stays in the database)."""
+    svc.delete_invoice(db, invoice_id)

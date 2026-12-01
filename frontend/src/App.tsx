@@ -7,6 +7,7 @@ import AlertsPage from './pages/Alerts'
 import ArticleEditorPage from './pages/ArticleEditor'
 import CompanyDetailPage from './pages/CompanyDetail'
 import CompaniesPage from './pages/Companies'
+import ContactDetailPage from './pages/ContactDetail'
 import ContactsPage from './pages/Contacts'
 import DashboardPage from './pages/Dashboard'
 import DraftArticlesPage from './pages/DraftArticles'
@@ -46,6 +47,7 @@ export default function App() {
         <Route path="empresas/:id" element={<CompanyDetailPage />} />
         <Route path="pipeline" element={<PipelinePage />} />
         <Route path="contactos" element={<ContactsPage />} />
+        <Route path="contactos/:id" element={<ContactDetailPage />} />
         <Route path="interacciones" element={<InteractionsPage />} />
         <Route path="facturas" element={<InvoicesPage />} />
         <Route path="facturas/nueva" element={<NewInvoicePage />} />

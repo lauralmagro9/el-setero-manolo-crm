@@ -9,6 +9,7 @@ export interface EditableItem {
   said?: string | null
   quantity: string
   unit: string
+  price?: string // agreed price, VAT included; empty: not agreed yet
 }
 
 /** True when every line has a product and a positive quantity (and there is at least one). */
@@ -17,12 +18,14 @@ export function itemsAreComplete(items: EditableItem[]): boolean {
 }
 
 /** Edit the products and quantities of an order or a draft: change the product, the quantity, add or remove lines. */
-export default function ItemsEditor({ items, onChange }: { items: EditableItem[]; onChange: (items: EditableItem[]) => void }) {
+export default function ItemsEditor({ items, onChange, withPrice = false }: {
+  items: EditableItem[]; onChange: (items: EditableItem[]) => void; withPrice?: boolean
+}) {
   const products = useProducts({ activeOnly: true })
   const set = (index: number, patch: Partial<EditableItem>) =>
     onChange(items.map((item, i) => (i === index ? { ...item, ...patch } : item)))
   const pick = (index: number, productId: string) =>
-    set(index, { product_id: productId, unit: products.data?.find((p) => p.id === productId)?.base_unit ?? items[index].unit })
+    set(index, { product_id: productId, price: '', unit: products.data?.find((p) => p.id === productId)?.base_unit ?? items[index].unit })
 
   return (
     <fieldset className="flex flex-col gap-3">
@@ -47,6 +50,12 @@ export default function ItemsEditor({ items, onChange }: { items: EditableItem[]
               <Trash2 className="size-4" />
             </button>
           </div>
+          {withPrice && (
+            <Input
+              aria-label="Precio acordado por unidad" type="number" min="0" step="0.0001" inputMode="decimal"
+              placeholder="Precio acordado por unidad (€)" value={item.price ?? ''} onChange={(e) => set(index, { price: e.target.value })}
+            />
+          )}
         </div>
       ))}
       <Button type="button" variant="outline" className="self-start" onClick={() => onChange([...items, { product_id: '', quantity: '', unit: 'kg' }])}>

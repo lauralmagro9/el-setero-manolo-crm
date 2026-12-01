@@ -14,6 +14,7 @@ from ...utils import paginate
 from . import alerts as alerts_svc
 from . import deletion
 from . import interactions as interactions_svc
+from . import payments as payments_svc
 from .errors import InvalidReferenceError, NotFoundError
 
 
@@ -22,6 +23,7 @@ def list_orders(
     *,
     status: e.OrderStatus | None = None,
     company_id: uuid.UUID | None = None,
+    contact_id: uuid.UUID | None = None,
     created_by_agent: bool | None = None,
     page: int = 1,
     page_size: int = 25,
@@ -32,6 +34,8 @@ def list_orders(
         query = query.where(m.Order.status == status)
     if company_id:
         query = query.where(m.Order.company_id == company_id)
+    if contact_id:
+        query = query.where(m.Order.contact_id == contact_id)
     if created_by_agent is not None:
         query = query.where(m.Order.created_by_agent.is_(created_by_agent))
     return paginate(session, query, page, page_size)
@@ -45,14 +49,38 @@ def get_order(session: Session, order_id: uuid.UUID) -> m.Order:
     return order
 
 
-def _check_customer(session: Session, company_id: uuid.UUID, contact_id: uuid.UUID | None) -> m.Company:
-    """Return the company and verify that the contact (if any) belongs to it."""
-    company = session.get(m.Company, company_id)
-    if company is None:
+def to_out(session: Session, orders: list[m.Order]) -> list[s.OrderOut]:
+    """Build the API representation of some orders, with their invoices and payment state."""
+    invoices = session.scalars(
+        select(m.Invoice)
+        .where(m.Invoice.order_id.in_([o.id for o in orders]))
+        .order_by(m.Invoice.created_at, m.Invoice.id)
+    ).unique().all()
+    paid = payments_svc.paid_invoice_ids(session, [i.id for i in invoices])
+    result = []
+    for order in orders:
+        out = s.OrderOut.model_validate(order)
+        out.invoices = [
+            s.OrderInvoiceRef(id=i.id, invoice_number=i.invoice_number, paid=i.id in paid)
+            for i in invoices if i.order_id == order.id
+        ]
+        result.append(out)
+    return result
+
+
+def _check_customer(
+    session: Session, company_id: uuid.UUID | None, contact_id: uuid.UUID | None
+) -> m.Company | None:
+    """Return the company and verify that the contact (if any) belongs to it.
+
+    An order without company (receipt to an individual) accepts any existing contact.
+    """
+    company = session.get(m.Company, company_id) if company_id else None
+    if company_id and company is None:
         raise NotFoundError("Empresa no encontrada")
     if contact_id:
         contact = session.get(m.Contact, contact_id)
-        if contact is None or contact.company_id != company.id:
+        if contact is None or (company and contact.company_id != company.id):
             raise InvalidReferenceError("El contacto no existe o no pertenece a la empresa")
     return company
 
@@ -70,17 +98,19 @@ def _check_product(session: Session, product_id: uuid.UUID, quantity: Decimal) -
 def create_order(
     session: Session,
     *,
-    company_id: uuid.UUID,
+    company_id: uuid.UUID | None,
     items: list[dict],
     contact_id: uuid.UUID | None = None,
     delivery_date: date | None = None,
     interaction: m.Interaction | None = None,
     created_by_agent: bool = False,
     force_link: bool = False,
+    notes: str | None = None,
 ) -> m.Order:
     """Create an order with its lines and commit it; every id and quantity is validated first.
 
-    `items` are dicts with `product_id` (UUID), `quantity` (Decimal) and optionally `unit`.
+    `items` are dicts with `product_id` (UUID), `quantity` (Decimal) and optionally `unit` and
+    `agreed_unit_price_after_tax`. Without `company_id` the order is from a private customer.
     `interaction` is the voice note the order comes from: it is linked to the customer when it has
     none yet (or always when `force_link`). Without a delivery date an alert asks the user for it.
     """
@@ -92,9 +122,10 @@ def create_order(
         product = _check_product(session, item["product_id"], item["quantity"])
         lines.append(m.OrderItem(
             product_id=product.id, quantity=item["quantity"], unit=item.get("unit") or product.base_unit,
+            agreed_unit_price_after_tax=item.get("agreed_unit_price_after_tax"),
         ))
     order = m.Order(
-        company_id=company.id, contact_id=contact_id, requested_at=datetime.now().replace(microsecond=0),
+        company_id=company.id if company else None, contact_id=contact_id, notes=notes, requested_at=datetime.now().replace(microsecond=0),
         requested_delivery_date=delivery_date, status=e.OrderStatus.NEW,
         source_interaction_id=interaction.id if interaction else None,
         created_by_agent=created_by_agent, items=lines,
@@ -105,13 +136,13 @@ def create_order(
         # The order is kept: the user is asked to fill in the date instead of losing the request
         alerts_svc.create_alert(
             session, type=e.AlertType.MISSING_DELIVERY_DATE, severity=e.AlertSeverity.WARNING,
-            message=f"El pedido de {company.name} no tiene fecha de entrega: complétala.",
-            order_id=order.id, company_id=company.id, interaction_id=interaction.id if interaction else None,
+            message=f"El pedido de {company.name if company else 'un particular'} no tiene fecha de entrega: complétala.",
+            order_id=order.id, company_id=order.company_id, interaction_id=interaction.id if interaction else None,
             dedupe_key=f"{e.AlertType.MISSING_DELIVERY_DATE}:order:{order.id}",
         )
     if interaction and (force_link or interaction.company_id is None):
         interactions_svc.update_interaction(
-            session, interaction.id, s.InteractionUpdate(company_id=company.id, contact_id=contact_id)
+            session, interaction.id, s.InteractionUpdate(company_id=company.id if company else None, contact_id=contact_id)
         )
     return order
 
@@ -126,7 +157,9 @@ def notify_note_processed(session: Session, interaction: m.Interaction, order_id
     order = session.get(m.Order, order_id) if order_id else None
     contact_name = f"{contact.first_name} {contact.last_name or ''}".strip() if contact else None
     parts = [f"Nota procesada: vinculada a {company.name}" if company else "Nota procesada: sin empresa vinculada"]
-    if contact_name:
+    if contact_name and not company:
+        parts[0] = f"Nota procesada: vinculada a {contact_name} (particular)"
+    elif contact_name:
         parts[0] += f" ({contact_name})"
     if order:
         lines = ", ".join(f"{i.quantity.normalize():f} {i.unit} de {i.product.name}" for i in order.items)
@@ -160,10 +193,15 @@ def _update_items(session: Session, order: m.Order, items: list[s.OrderItemIn]) 
         product = session.get(m.Product, item.product_id)
         unit = item.unit or product.base_unit
         if item.id is None:
-            session.add(m.OrderItem(order_id=order.id, product_id=product.id, quantity=item.quantity, unit=unit))
+            session.add(m.OrderItem(
+                order_id=order.id, product_id=product.id, quantity=item.quantity, unit=unit,
+                agreed_unit_price_after_tax=item.agreed_unit_price_after_tax,
+            ))
         else:
             line = by_id[item.id]
             line.product_id, line.quantity, line.unit = product.id, item.quantity, unit
+            if "agreed_unit_price_after_tax" in item.model_fields_set:
+                line.agreed_unit_price_after_tax = item.agreed_unit_price_after_tax
     session.flush()
 
 

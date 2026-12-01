@@ -29,6 +29,10 @@ export interface Page<T> {
 export interface CompanyRef { id: string; name: string }
 export interface ContactRef { id: string; first_name: string; last_name: string | null }
 
+export type ContactSection = 'empresas' | 'particulares' | 'proveedores'
+
+export interface PrimaryContact { id: string; first_name: string; last_name: string | null; phone: string | null }
+
 export interface Company {
   id: string
   name: string
@@ -47,19 +51,22 @@ export interface Company {
   customer_status: CustomerStatus | null
   supplier_status: SupplierStatus | null
   description: string | null
+  primary_contact: PrimaryContact | null
 }
 
 export interface Contact {
   id: string
-  company_id: string
+  company_id: string | null // null: private customer
   first_name: string
   last_name: string | null
   position: string | null
   phone: string | null
   email: string | null
   is_primary: boolean
+  customer_status: CustomerStatus | null
+  supplier_status: SupplierStatus | null
   summary: string | null
-  company: CompanyRef
+  company: CompanyRef | null
 }
 
 export interface CompanyDetail extends Company { contacts: Contact[] }
@@ -174,6 +181,9 @@ export interface InvoiceLine {
 
 export interface Invoice {
   id: string
+  order_id: string | null
+  contact: ContactRef | null // only receipts to an individual
+  paid: boolean
   invoice_number: string | null
   traceability_number: string | null
   invoice_type: InvoiceType
@@ -208,6 +218,7 @@ export interface InvoiceConfig {
 }
 
 export interface InvoiceLinePayload {
+  order_item_id?: string | null // line of the order being invoiced
   product_id: string
   description: string
   unit: string
@@ -238,8 +249,28 @@ export interface InvoicePayload {
   operation_date?: string | null
   company_id?: string | null
   new_company?: NewCompanyPayload | null
+  order_id?: string | null // invoice this existing order
+  contact_id?: string | null // only receipts to an individual
   notes?: string | null
   lines: InvoiceLinePayload[]
+}
+
+/** Delivered orders from `start` to today. */
+export interface SalesPeriod {
+  start: string
+  total: string
+  orders: number
+  orders_missing_price: number
+}
+
+export interface SalesSummary {
+  week: SalesPeriod
+  month: SalesPeriod
+  outstanding_total: string
+  outstanding_invoices: number
+  undelivered_total: string
+  undelivered_orders: number
+  undelivered_missing_price: number
 }
 
 export interface Dashboard {
@@ -315,7 +346,8 @@ export interface OrderItem {
 
 export interface Order {
   id: string
-  company_id: string
+  company_id: string | null // null: receipt to an individual
+  invoices: { id: string; invoice_number: string | null; paid: boolean }[]
   contact_id: string | null
   requested_at: string
   requested_delivery_date: string | null
@@ -324,7 +356,7 @@ export interface Order {
   source_interaction_id: string | null
   created_by_agent: boolean
   created_by: string | null
-  company: CompanyRef
+  company: CompanyRef | null
   contact: ContactRef | null
   items: OrderItem[]
 }

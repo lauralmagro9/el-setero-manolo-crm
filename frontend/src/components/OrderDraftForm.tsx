@@ -17,6 +17,8 @@ function Form({ draft, onDone }: { draft: OrderDraft; onDone: () => void }) {
   )
   const companies = useCompanies({ page_size: 100 })
   const contacts = useContacts({ company_id: company || undefined })
+  // A draft with a contact and no company is of a private customer
+  const individual = !draft.company_id && !!draft.contact_id
 
   const body = () => ({
     company_id: company || null,
@@ -30,7 +32,7 @@ function Form({ draft, onDone }: { draft: OrderDraft; onDone: () => void }) {
   const save = useApiMutation(() => saveOrderDraft(draft.id, body()))
   const complete = useApiMutation(() => completeOrderDraft(draft.id, body()))
   const discard = useApiMutation(() => discardOrderDraft(draft.id))
-  const ready = !!company && itemsAreComplete(items)
+  const ready = (individual || !!company) && itemsAreComplete(items)
 
   return (
     <div className="flex flex-col gap-4">
@@ -38,18 +40,24 @@ function Form({ draft, onDone }: { draft: OrderDraft; onDone: () => void }) {
       {draft.transcript && (
         <blockquote className="whitespace-pre-wrap rounded-lg border-l-4 border-accent bg-primary-soft p-3 text-sm">{draft.transcript}</blockquote>
       )}
-      <Field label="Empresa *">
-        <Select value={company} onChange={(e) => { setCompany(e.target.value); setContact('') }}>
-          <option value="">Elige una empresa…</option>
-          {companies.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </Select>
-      </Field>
-      <Field label="Contacto">
-        <Select value={contact} onChange={(e) => setContact(e.target.value)}>
-          <option value="">—</option>
-          {company && contacts.data?.items.map((c) => <option key={c.id} value={c.id}>{fullName(c.first_name, c.last_name)}</option>)}
-        </Select>
-      </Field>
+      {individual && draft.contact ? (
+        <p className="text-sm">Particular: <b>{fullName(draft.contact.first_name, draft.contact.last_name)}</b></p>
+      ) : (
+        <>
+          <Field label="Empresa *">
+            <Select value={company} onChange={(e) => { setCompany(e.target.value); setContact('') }}>
+              <option value="">Elige una empresa…</option>
+              {companies.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </Select>
+          </Field>
+          <Field label="Contacto">
+            <Select value={contact} onChange={(e) => setContact(e.target.value)}>
+              <option value="">—</option>
+              {company && contacts.data?.items.map((c) => <option key={c.id} value={c.id}>{fullName(c.first_name, c.last_name)}</option>)}
+            </Select>
+          </Field>
+        </>
+      )}
       <ItemsEditor items={items} onChange={setItems} />
       <Field label="Fecha de entrega"><Input type="date" value={delivery} onChange={(e) => setDelivery(e.target.value)} /></Field>
       <Field label="Notas"><Textarea value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>

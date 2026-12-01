@@ -46,7 +46,7 @@ class OrderItemPricing(ViewBase):
     order_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     product_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     product_name: Mapped[str] = mapped_column(String)
-    customer_name: Mapped[str] = mapped_column(String)
+    customer_name: Mapped[str | None] = mapped_column(String)
     requested_delivery_date: Mapped[date | None] = mapped_column(Date)
     quantity: Mapped[Decimal] = mapped_column(Numeric)
     agreed_unit_price_after_tax: Mapped[Decimal | None] = mapped_column(Numeric)

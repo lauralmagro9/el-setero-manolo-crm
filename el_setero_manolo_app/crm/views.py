@@ -74,7 +74,7 @@ FROM (
     FROM order_item oi
     JOIN product pr ON pr.id = oi.product_id
     JOIN orders o ON o.id = oi.order_id
-    JOIN company c ON c.id = o.company_id
+    LEFT JOIN company c ON c.id = o.company_id
     LEFT JOIN (
         SELECT a.order_item_id,
                SUM(a.quantity) AS allocated_quantity,

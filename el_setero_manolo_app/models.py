@@ -114,30 +114,40 @@ class Company(Base):
     description: Mapped[str | None] = mapped_column(Text)
 
     contacts: Mapped[list["Contact"]] = relationship(back_populates="company")
+
+    @property
+    def primary_contact(self) -> Optional["Contact"]:
+        """The contact marked as primary, if any."""
+        return next((c for c in self.contacts if c.is_primary), None)
+
     def __str__(self) -> str:
         """Readable name shown in the interface."""
         return self.name
 
 
 class Contact(Base):
-    """A person working for a company."""
+    """A person: someone working for a company or a private customer (no company)."""
 
     __tablename__ = "contact"
 
     id: Mapped[uuid.UUID] = pk_column()
-    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("company.id"), index=True)
+    company_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("company.id"), index=True)
     first_name: Mapped[str] = mapped_column(String(100))
     last_name: Mapped[str | None] = mapped_column(String(100))
     position: Mapped[str | None] = mapped_column(String(100))
     phone: Mapped[str | None] = mapped_column(String(20), index=True)  # E.164; identifica en WhatsApp
     email: Mapped[str | None] = mapped_column(String(200))
     is_primary: Mapped[bool] = mapped_column(Boolean, default=False)
+    # With a company, both statuses mirror the company's ones (kept in step by the services)
+    customer_status: Mapped[e.CustomerStatus | None] = mapped_column(enum_column(e.CustomerStatus))
+    supplier_status: Mapped[e.SupplierStatus | None] = mapped_column(enum_column(e.SupplierStatus))
     summary: Mapped[str | None] = mapped_column(Text)
 
-    company: Mapped[Company] = relationship(back_populates="contacts", lazy="joined")
+    company: Mapped[Optional["Company"]] = relationship(back_populates="contacts", lazy="joined")
     def __str__(self) -> str:
         """Readable name shown in the interface."""
-        return f"{self.first_name} {self.last_name or ''} ({self.company.name})".replace("  ", " ")
+        company = self.company.name if self.company else "Particular"
+        return f"{self.first_name} {self.last_name or ''} ({company})".replace("  ", " ")
 
 
 class Interaction(Base):
@@ -342,12 +352,15 @@ class LotAdjustment(Base):
 
 
 class Order(Base):
-    """An explicit customer request; it can exist before a price is agreed."""
+    """An explicit customer request; it can exist before a price is agreed.
+
+    The orders of receipts to individuals have no company (and maybe no contact).
+    """
 
     __tablename__ = "orders"
 
     id: Mapped[uuid.UUID] = pk_column()
-    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("company.id"), index=True)
+    company_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("company.id"), index=True)
     contact_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("contact.id"))
     requested_at: Mapped[datetime] = mapped_column(DateTime)
     requested_delivery_date: Mapped[date | None] = mapped_column(Date)  # NUEVO respecto al Excel
@@ -357,13 +370,14 @@ class Order(Base):
     created_by_agent: Mapped[bool] = mapped_column(Boolean, default=False)
 
     items: Mapped[list["OrderItem"]] = relationship(back_populates="order")
-    company: Mapped["Company"] = relationship(foreign_keys=[company_id], lazy="joined")
+    company: Mapped[Optional["Company"]] = relationship(foreign_keys=[company_id], lazy="joined")
     contact: Mapped[Optional["Contact"]] = relationship(foreign_keys=[contact_id], lazy="joined")
     source_interaction: Mapped[Optional["Interaction"]] = relationship(foreign_keys=[source_interaction_id], lazy="joined")
 
     def __str__(self) -> str:
         """Readable name shown in the interface."""
-        return f"{self.company.name} · {self.requested_at:%Y-%m-%d}"
+        customer = self.company.name if self.company else "Particular"
+        return f"{customer} · {self.requested_at:%Y-%m-%d}"
 
 
 class OrderDraft(Base):
@@ -456,6 +470,8 @@ class Invoice(Base):
 
     id: Mapped[uuid.UUID] = pk_column()
     order_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orders.id"), index=True)
+    # False when the invoice was issued for an order that already existed: deleting it keeps the order
+    order_created: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
     company_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("company.id"), index=True)
     invoice_type: Mapped[e.InvoiceType] = mapped_column(
         enum_column(e.InvoiceType), default=e.InvoiceType.VDA

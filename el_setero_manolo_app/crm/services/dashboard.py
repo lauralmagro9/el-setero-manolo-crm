@@ -1,8 +1,9 @@
 """Key figures for the home screen."""
 
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import Date, and_, cast, func, select
 from sqlalchemy.orm import Session
 
 from ... import enums as e
@@ -18,6 +19,59 @@ def _count_since(session: Session, since: datetime) -> int:
     return session.scalar(
         select(func.count()).select_from(m.Interaction).where(m.Interaction.occurred_at >= since)
     ) or 0
+
+
+# Invoice states (view invoice_balance) with nothing to collect
+SETTLED_STATUSES = ("pagada", "borrador", "anulada")
+
+
+def _orders_amount(session: Session, *conditions) -> tuple[Decimal, int, int]:
+    """Return (amount, orders, orders with some unpriced line) of the orders matching `conditions`.
+
+    The amount is quantity x agreed price (VAT included), rounded per line like the orders table.
+    """
+    line = func.round(m.OrderItem.quantity * m.OrderItem.agreed_unit_price_after_tax, 2)
+    unpriced = and_(m.OrderItem.id.is_not(None), m.OrderItem.agreed_unit_price_after_tax.is_(None))
+    amount, orders, missing = session.execute(
+        select(
+            func.coalesce(func.sum(line), 0),
+            func.count(m.Order.id.distinct()),
+            func.count(m.Order.id.distinct()).filter(unpriced),
+        )
+        .select_from(m.Order)
+        .outerjoin(m.OrderItem, m.OrderItem.order_id == m.Order.id)
+        .where(*conditions)
+    ).one()
+    return Decimal(amount), orders, missing
+
+
+def get_sales_summary(session: Session, today: date | None = None) -> s.SalesSummaryOut:
+    """Sales of the week (from Monday) and of the month, plus what is still to collect and to deliver."""
+    today = today or date.today()
+    # There is no delivery timestamp: the delivery date, or the request date when none was set
+    sale_date = func.coalesce(m.Order.requested_delivery_date, cast(m.Order.requested_at, Date))
+
+    def period(start: date) -> s.SalesPeriod:
+        total, orders, missing = _orders_amount(
+            session, m.Order.status == e.OrderStatus.DELIVERED, sale_date >= start, sale_date <= today
+        )
+        return s.SalesPeriod(start=start, total=total, orders=orders, orders_missing_price=missing)
+
+    pending_total, pending_orders, pending_missing = _orders_amount(
+        session, m.Order.status.not_in([e.OrderStatus.DELIVERED, e.OrderStatus.CANCELLED])
+    )
+    outstanding, invoices = session.execute(
+        select(func.coalesce(func.sum(v.InvoiceBalance.outstanding_amount), 0), func.count())
+        .select_from(v.InvoiceBalance)
+        .where(v.InvoiceBalance.status.not_in(SETTLED_STATUSES), v.InvoiceBalance.outstanding_amount > 0)
+    ).one()
+    return s.SalesSummaryOut(
+        week=period(today - timedelta(days=today.weekday())),
+        month=period(today.replace(day=1)),
+        outstanding_total=Decimal(outstanding), outstanding_invoices=invoices,
+        undelivered_total=pending_total, undelivered_orders=pending_orders,
+        undelivered_missing_price=pending_missing,
+    )
 
 
 def get_dashboard(session: Session, today: date | None = None) -> s.DashboardOut:
@@ -58,6 +112,7 @@ def get_dashboard(session: Session, today: date | None = None) -> s.DashboardOut
     unassigned = session.scalar(
         select(func.count()).select_from(m.Interaction).where(
             m.Interaction.company_id.is_(None),
+            m.Interaction.contact_id.is_(None),
             m.Interaction.source == e.InteractionSource.VOICE_NOTE,
         )
     ) or 0

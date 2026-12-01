@@ -362,3 +362,47 @@ class TestProcessPending:
         make_voice_note(session)
         result = order_agent.process_pending(session, scripted_llm(extraction("not_order")), limit=1)
         assert result.processed == 1
+
+
+def private_note(session, **overrides):
+    """Insert a private contact and a voice note the user linked to them."""
+    contact = m.Contact(first_name="Carla")
+    session.add(contact)
+    session.commit()
+    return contact, make_voice_note(session, contact_id=contact.id, **overrides)
+
+
+class TestPrivateCustomer:
+    """Tests for voice notes the user linked to a contact without company."""
+
+    def test_0_order_for_the_chosen_contact(self, session, scripted_llm, mushroom_shop):
+        """The order is private, even when the name in the note matches a company contact."""
+        contact, note = private_note(session)
+        order_agent.process_interaction(
+            session, note.id, scripted_llm(extraction(contact="Alberto", items=[("chantarelas", 5)])))
+        [order] = orders(session)
+        assert order.company_id is None and order.contact_id == contact.id
+        session.refresh(note)
+        assert note.company_id is None and note.contact_id == contact.id
+
+    def test_1_note_that_is_not_an_order_keeps_the_contact(self, session, scripted_llm, mushroom_shop):
+        """The agent does not move the note to another customer."""
+        contact, note = private_note(session)
+        order_agent.process_interaction(
+            session, note.id, scripted_llm(extraction("not_order", contact="Alberto")))
+        session.refresh(note)
+        assert note.company_id is None and note.contact_id == contact.id
+
+    def test_2_incomplete_order_can_be_completed(self, client, session, scripted_llm, mushroom_shop):
+        """The draft of a private customer only misses its data, not a company."""
+        contact, note = private_note(session)
+        order_agent.process_interaction(
+            session, note.id, scripted_llm(extraction(items=[("chantarelas", None)])))
+        draft = session.scalars(select(m.OrderDraft)).unique().one()
+        assert draft.company_id is None and draft.contact_id == contact.id
+        product = mushroom_shop[2]
+        response = client.post(f"/api/order-drafts/{draft.id}/complete", json={
+            "items": [{"product_id": str(product.id), "quantity": "2"}]})
+        assert response.status_code in (200, 201), response.text
+        [order] = orders(session)
+        assert order.company_id is None and order.contact_id == contact.id

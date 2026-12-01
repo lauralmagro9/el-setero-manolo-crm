@@ -102,6 +102,15 @@ class CompanyRef(ORMModel):
     name: str
 
 
+class PrimaryContactOut(ORMModel):
+    """Main contact of a company, as shown in the companies list."""
+
+    id: uuid.UUID
+    first_name: str
+    last_name: str | None
+    phone: str | None
+
+
 class CompanyOut(ORMModel):
     """A company as returned by the API."""
 
@@ -122,6 +131,7 @@ class CompanyOut(ORMModel):
     customer_status: e.CustomerStatus | None
     supplier_status: e.SupplierStatus | None
     description: str | None
+    primary_contact: PrimaryContactOut | None
 
 
 class AddressParts(BaseModel):
@@ -136,15 +146,17 @@ class AddressParts(BaseModel):
 
 
 class ContactIn(BaseModel):
-    """Data to create a contact."""
+    """Data to create a contact; without `company_id` it is a private customer."""
 
-    company_id: uuid.UUID
+    company_id: uuid.UUID | None = None
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str | None = Field(default=None, max_length=100)
     position: str | None = Field(default=None, max_length=100)
     phone: str | None = Field(default=None, max_length=20)
     email: str | None = Field(default=None, max_length=200)
     is_primary: bool = False
+    customer_status: e.CustomerStatus | None = None
+    supplier_status: e.SupplierStatus | None = None
     summary: str | None = None
 
 
@@ -158,9 +170,11 @@ class ContactUpdate(BaseModel):
     phone: str | None = Field(default=None, max_length=20)
     email: str | None = Field(default=None, max_length=200)
     is_primary: bool | None = None
+    customer_status: e.CustomerStatus | None = None
+    supplier_status: e.SupplierStatus | None = None
     summary: str | None = None
 
-    @field_validator("company_id", "first_name", "is_primary")
+    @field_validator("first_name", "is_primary")
     @classmethod
     def _not_null(cls, value):
         """Required columns can be changed but not emptied."""
@@ -181,15 +195,17 @@ class ContactOut(ORMModel):
     """A contact as returned by the API."""
 
     id: uuid.UUID
-    company_id: uuid.UUID
+    company_id: uuid.UUID | None
     first_name: str
     last_name: str | None
     position: str | None
     phone: str | None
     email: str | None
     is_primary: bool
+    customer_status: e.CustomerStatus | None
+    supplier_status: e.SupplierStatus | None
     summary: str | None
-    company: CompanyRef
+    company: CompanyRef | None
 
 
 class CompanyDetail(CompanyOut):
@@ -202,15 +218,22 @@ class CompanyDetail(CompanyOut):
 
 
 class InteractionIn(BaseModel):
-    """Data to register an interaction by hand."""
+    """Data to register an interaction by hand: with a company, a contact or both."""
 
-    company_id: uuid.UUID
+    company_id: uuid.UUID | None = None
     contact_id: uuid.UUID | None = None
     occurred_at: datetime | None = None
     type: e.InteractionType
     direction: e.Direction | None = None
     summary: str = Field(min_length=1)
     notes: str | None = None
+
+    @model_validator(mode="after")
+    def _someone_is_linked(self):
+        """An interaction typed by hand is always with somebody."""
+        if self.company_id is None and self.contact_id is None:
+            raise ValueError("Indica una empresa o un contacto")
+        return self
 
 
 class InteractionUpdate(BaseModel):
@@ -329,6 +352,27 @@ class LotAlert(ORMModel):
     status: str
 
 
+class SalesPeriod(BaseModel):
+    """Delivered orders from `start` to today."""
+
+    start: date
+    total: Decimal
+    orders: int
+    orders_missing_price: int  # orders with some line without agreed price (it adds nothing)
+
+
+class SalesSummaryOut(BaseModel):
+    """Sales overview of the home screen."""
+
+    week: SalesPeriod
+    month: SalesPeriod
+    outstanding_total: Decimal  # still to be collected from the issued invoices
+    outstanding_invoices: int
+    undelivered_total: Decimal
+    undelivered_orders: int
+    undelivered_missing_price: int
+
+
 class DashboardOut(BaseModel):
     """Key figures shown on the home screen."""
 
@@ -409,6 +453,7 @@ class InvoiceLineIn(BaseModel):
     unit: str = Field(min_length=1, max_length=20)
     quantity: Decimal = Field(gt=0, max_digits=12, decimal_places=3)
     unit_price: Decimal = Field(ge=0, max_digits=12, decimal_places=4)
+    order_item_id: uuid.UUID | None = None  # line of the order being invoiced (`order_id`)
 
 
 class PreviewLineIn(BaseModel):
@@ -466,6 +511,8 @@ class InvoiceCreate(BaseModel):
     operation_date: date | None = None  # fecha de operación
     company_id: uuid.UUID | None = None
     new_company: NewInvoiceCompany | None = None
+    contact_id: uuid.UUID | None = None  # only receipts to an individual
+    order_id: uuid.UUID | None = None  # invoice an existing order instead of creating one
     notes: str | None = None
     lines: list[InvoiceLineIn] = Field(min_length=1)
 
@@ -475,6 +522,8 @@ class InvoiceCreate(BaseModel):
         if self.buyer_type == e.BuyerType.INDIVIDUAL:
             if self.company_id or self.new_company:
                 raise ValueError("Un recibo a particular no lleva empresa")
+        elif self.contact_id:
+            raise ValueError("Solo los recibos a particulares se asocian a un contacto")
         elif (self.company_id is None) == (self.new_company is None):
             raise ValueError("Indica una empresa existente o los datos de una empresa nueva")
         return self
@@ -565,6 +614,9 @@ class InvoiceOut(ORMModel):
     created_by: str | None
     items: list[InvoiceLineOut]
     totals: InvoiceTotals | None = None
+    order_id: uuid.UUID | None = None
+    contact: ContactRef | None = None  # contact of the order of the invoice
+    paid: bool = False  # derived from the payments (view invoice_balance)
 
 
 # ------------------------------------------------------------------------ Alerts
@@ -620,11 +672,37 @@ class OrderItemOut(ORMModel):
         return value
 
 
+class InvoiceContactIn(BaseModel):
+    """Contact of a receipt to an individual; null removes it."""
+
+    contact_id: uuid.UUID | None
+
+
+class InvoicePaymentIn(BaseModel):
+    """Whether an invoice has been paid."""
+
+    paid: bool
+
+
+class InvoiceEmailStatusIn(BaseModel):
+    """Whether an invoice counts as sent, set by hand (nothing is emailed)."""
+
+    sent: bool
+
+
+class OrderInvoiceRef(BaseModel):
+    """An invoice of an order, with its payment state."""
+
+    id: uuid.UUID
+    invoice_number: str | None
+    paid: bool
+
+
 class OrderOut(ORMModel):
     """An order with its lines."""
 
     id: uuid.UUID
-    company_id: uuid.UUID
+    company_id: uuid.UUID | None
     contact_id: uuid.UUID | None
     requested_at: datetime
     requested_delivery_date: date | None
@@ -633,9 +711,10 @@ class OrderOut(ORMModel):
     source_interaction_id: uuid.UUID | None
     created_by_agent: bool
     created_by: str | None
-    company: CompanyRef
+    company: CompanyRef | None
     contact: ContactRef | None
     items: list[OrderItemOut]
+    invoices: list[OrderInvoiceRef] = []
 
 
 class OrderItemIn(BaseModel):
@@ -645,6 +724,18 @@ class OrderItemIn(BaseModel):
     product_id: uuid.UUID
     quantity: Decimal = Field(gt=0)
     unit: str | None = None
+    # Price agreed with the customer, VAT included; left untouched when not sent
+    agreed_unit_price_after_tax: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=4)
+
+
+class OrderCreate(BaseModel):
+    """An order taken by hand; without `company_id` it is from a private customer."""
+
+    company_id: uuid.UUID | None = None
+    contact_id: uuid.UUID | None = None
+    requested_delivery_date: date | None = None
+    notes: str | None = None
+    items: list[OrderItemIn] = Field(min_length=1)
 
 
 class OrderUpdate(BaseModel):
