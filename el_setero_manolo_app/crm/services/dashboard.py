@@ -22,7 +22,7 @@ def _count_since(session: Session, since: datetime) -> int:
 
 
 # Invoice states (view invoice_balance) with nothing to collect
-SETTLED_STATUSES = ("pagada", "borrador", "anulada")
+SETTLED_STATUSES = ("pagada", "borrador", "anulada", "convertido", "rectificada", "sustituido")
 
 
 def _orders_amount(session: Session, *conditions) -> tuple[Decimal, int, int]:
@@ -46,16 +46,33 @@ def _orders_amount(session: Session, *conditions) -> tuple[Decimal, int, int]:
 
 
 def get_sales_summary(session: Session, today: date | None = None) -> s.SalesSummaryOut:
-    """Sales of the week (from Monday) and of the month, plus what is still to collect and to deliver."""
+    """Sales of the week (from Monday) and of the month, plus what is still to collect and to deliver.
+
+    Sales are the issued documents that count (as declared), not the orders.
+    """
     today = today or date.today()
     # There is no delivery timestamp: the delivery date, or the request date when none was set
     sale_date = func.coalesce(m.Order.requested_delivery_date, cast(m.Order.requested_at, Date))
 
+    counted = v.InvoiceBalance.stored_status == e.InvoiceStatus.ISSUED.value
+    documented = select(m.Invoice.id).where(
+        m.Invoice.order_id == m.Order.id, m.Invoice.status == e.InvoiceStatus.ISSUED
+    ).exists()
+
     def period(start: date) -> s.SalesPeriod:
-        total, orders, missing = _orders_amount(
-            session, m.Order.status == e.OrderStatus.DELIVERED, sale_date >= start, sale_date <= today
+        """Revenue of the documents that count and delivered orders still without document, since `start`."""
+        total, documents = session.execute(
+            select(
+                func.coalesce(func.sum(v.InvoiceBalance.total_before_tax + v.InvoiceBalance.compensation_amount), 0),
+                func.count(),
+            ).where(counted, v.InvoiceBalance.operation_date >= start, v.InvoiceBalance.operation_date <= today)
+        ).one()
+        undocumented = session.scalar(
+            select(func.count()).select_from(m.Order).where(
+                m.Order.status == e.OrderStatus.DELIVERED, sale_date >= start, sale_date <= today, ~documented,
+            )
         )
-        return s.SalesPeriod(start=start, total=total, orders=orders, orders_missing_price=missing)
+        return s.SalesPeriod(start=start, total=Decimal(total), documents=documents, undocumented_orders=undocumented)
 
     pending_total, pending_orders, pending_missing = _orders_amount(
         session, m.Order.status.not_in([e.OrderStatus.DELIVERED, e.OrderStatus.CANCELLED])
@@ -80,12 +97,17 @@ def get_dashboard(session: Session, today: date | None = None) -> s.DashboardOut
     today = today or date.today()
     now = datetime.combine(today, datetime.max.time())
 
-    rows = session.execute(
-        select(m.Company.customer_status, func.count())
-        .where(m.Company.customer_status.is_not(None))
-        .group_by(m.Company.customer_status)
-    ).all()
-    counts = {status: count for status, count in rows}
+    # Companies and private customers: each has its own status (a company's contacts share the company's)
+    counts: dict = {}
+    for model, *conditions in (
+        (m.Company, m.Company.customer_status.is_not(None)),
+        (m.Contact, m.Contact.company_id.is_(None), m.Contact.customer_status.is_not(None)),
+    ):
+        rows = session.execute(
+            select(model.customer_status, func.count()).where(*conditions).group_by(model.customer_status)
+        ).all()
+        for status, count in rows:
+            counts[status] = counts.get(status, 0) + count
     customers_by_status = [
         s.StatusCount(customer_status=status, count=counts.get(status, 0)) for status in e.CustomerStatus
     ]

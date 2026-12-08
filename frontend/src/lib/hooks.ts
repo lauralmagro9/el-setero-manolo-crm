@@ -2,12 +2,22 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useEffect, useState } from 'react'
 import { api, apiBlob, qs } from './api'
 import type {
-  Alert, Article, ArticleStatus, Company, CompanyDetail, Contact, ContactSection, CustomerStatus, Dashboard, Interaction, Invoice,
-  InvoiceConfig, InvoicePayload, InvoiceTotals, InvoiceType, Order, OrderAgentRun, OrderDraft, Page, PreviewLinePayload, Product, SalesSummary, VoiceMemo,
+  FiscalChangeAlert,
+  Alert, Analytics, Article, ArticleStatus, Company, CompanyDetail, Contact, ContactSection, ConvertPayload, CustomerStatus, Dashboard, Interaction, Invoice,
+  InvoiceConfig, InvoicePayload, InvoiceTotals, InvoiceType, Order, OrderAgentRun, OrderDraft, Page, PaymentPayload, PipelineCard, PreviewLinePayload, Product, Receivables, RectifyPayload, SalesSummary, VoiceMemo,
 } from './types'
 
 export function useSalesSummary() {
   return useQuery({ queryKey: ['dashboard', 'sales'], queryFn: () => api<SalesSummary>('/dashboard/sales') })
+}
+
+/** Figures of the analysis page for a period (YYYY-MM-DD). */
+export function useAnalytics(start: string, end: string) {
+  return useQuery({
+    queryKey: ['dashboard', 'analytics', start, end],
+    queryFn: () => api<Analytics>(`/dashboard/analytics${qs({ start, end })}`),
+    placeholderData: keepPreviousData,
+  })
 }
 
 export function useDashboard() {
@@ -27,11 +37,11 @@ export function useCompanies(filters: CompanyFilters) {
   })
 }
 
-/** Every customer of the pipeline (one big page, grouped by status on the screen). */
-export function usePipelineCompanies() {
+/** Every company and private customer of the pipeline (`kind` keeps only one of them). */
+export function usePipeline(kind: PipelineCard['kind'] | '') {
   return useQuery({
-    queryKey: ['companies', 'pipeline'],
-    queryFn: () => api<Page<Company>>(`/companies${qs({ role: 'Cliente', page_size: 100 })}`),
+    queryKey: ['pipeline', kind],
+    queryFn: () => api<PipelineCard[]>(`/pipeline${qs({ kind })}`),
   })
 }
 
@@ -169,7 +179,7 @@ export function useInvoiceTotals(lines: PreviewLinePayload[], invoiceType?: Invo
   })
 }
 
-export interface InvoiceFilters { search?: string; email_status?: string; page?: number }
+export interface InvoiceFilters { search?: string; email_status?: string; convertible?: string; page?: number }
 
 export function useInvoices(filters: InvoiceFilters) {
   return useQuery({
@@ -177,6 +187,11 @@ export function useInvoices(filters: InvoiceFilters) {
     queryFn: () => api<Page<Invoice>>(`/invoices${qs({ ...filters })}`),
     placeholderData: keepPreviousData,
   })
+}
+
+/** One document with the history of the earlier ones that led to it. */
+export function useInvoice(id?: string) {
+  return useQuery({ queryKey: ['invoices', 'detail', id], queryFn: () => api<Invoice>(`/invoices/${id}`), enabled: !!id })
 }
 
 export const previewInvoice = (lines: PreviewLinePayload[], invoice_type?: InvoiceType, reagp?: boolean) =>
@@ -195,6 +210,39 @@ export const setInvoiceEmailStatus = (id: string, sent: boolean) =>
   api<Invoice>(`/invoices/${id}/email-status`, { method: 'PUT', json: { sent } })
 
 export const resendInvoice = (id: string) => api<Invoice>(`/invoices/${id}/send`, { method: 'POST' })
+
+/** Record a payment (possibly partial) of a document. */
+export const addPayment = (id: string, data: PaymentPayload) =>
+  api<Invoice>(`/invoices/${id}/payments`, { method: 'POST', json: data })
+
+export const deletePayment = (invoiceId: string, paymentId: string) =>
+  api<Invoice>(`/invoices/${invoiceId}/payments/${paymentId}`, { method: 'DELETE' })
+
+/** What is still to collect, grouped by days overdue. */
+/** Issued documents whose company changed its fiscal data since (alerts of the home screen). */
+export function useFiscalAlerts() {
+  return useQuery({ queryKey: ['invoices', 'fiscal-alerts'], queryFn: () => api<FiscalChangeAlert[]>('/invoices/fiscal-alerts') })
+}
+
+/** "No rectificar esta factura": hide its alert until the company's fiscal data change again. */
+export const dismissFiscalAlert = (id: string) =>
+  api<void>(`/invoices/${id}/fiscal-alert/dismiss`, { method: 'POST' })
+
+export function useReceivables() {
+  return useQuery({ queryKey: ['invoices', 'receivables'], queryFn: () => api<Receivables>('/invoices/receivables') })
+}
+
+/** Cover traceability documents of one customer with a REAGP receipt. */
+export const convertToReagp = (data: ConvertPayload) =>
+  api<Invoice>('/invoices/convert', { method: 'POST', json: data })
+
+/** Void an issued document: it keeps its number but no longer counts. */
+export const voidInvoice = (id: string, reason: string) =>
+  api<Invoice>(`/invoices/${id}/void`, { method: 'POST', json: { reason } })
+
+/** Replace an issued document with a rectifying one. */
+export const rectifyInvoice = (id: string, data: RectifyPayload) =>
+  api<Invoice>(`/invoices/${id}/rectify`, { method: 'POST', json: data })
 
 /** Download the PDF of an invoice (the API needs the token, so a plain link would not work). */
 async function downloadFile(path: string, filename: string) {
@@ -241,6 +289,10 @@ export const saveInteraction = (id: string | undefined, data: Record<string, unk
 
 export const moveCompany = (id: string, customer_status: CustomerStatus | null) =>
   api<Company>(`/companies/${id}/customer-status`, { method: 'PUT', json: { customer_status } })
+
+/** Move a private customer (a company's contacts follow their company). */
+export const moveContact = (id: string, customer_status: CustomerStatus | null) =>
+  api<Contact>(`/contacts/${id}/customer-status`, { method: 'PUT', json: { customer_status } })
 
 /** Alerts raised by the agents (only the unread ones by default). */
 export function useAlerts(unreadOnly = true) {

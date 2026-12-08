@@ -62,7 +62,7 @@ const pct = (rate: number | string) => `${Math.round(Number(rate) * 10000) / 100
 /** Name of a kind of receipt, as shown on the second screen and in the review. */
 const receiptLabel = (reagp: boolean, buyer: BuyerType, traceability: boolean) => (reagp
   ? `Recibo REAGP ${traceability ? 'con' : 'sin'} trazabilidad`
-  : `Recibo VDA · ${buyer === 'empresa' ? 'Empresa' : 'Particular'}`)
+  : `Recibo VDA${buyer === 'empresa' ? ' · Empresa' : ''}`)
 const choice = (selected: boolean) => cn('min-h-11 flex-1 rounded-lg border px-3 text-sm font-medium',
   selected ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card')
 
@@ -87,6 +87,11 @@ function TotalsBreakdown({ totals, emphasis }: { totals?: InvoiceTotals | null; 
   )
 }
 
+/** The price typed in a line: the final one (what the customer pays) on a REAGP receipt, else the base one. */
+const linePrice = (reagp: boolean, price: string) => (reagp
+  ? { unit_price: null, final_unit_price: price }
+  : { unit_price: price, final_unit_price: null })
+
 function toPayload(v: Values): InvoicePayload {
   const company = Object.fromEntries(COMPANY_KEYS.map((k) => [k, v[k]])) as CompanyValues
   return {
@@ -102,7 +107,7 @@ function toPayload(v: Values): InvoicePayload {
     notes: v.notes || null,
     lines: v.lines.map((l) => ({
       order_item_id: l.order_item_id || null, product_id: l.product_id, description: l.description, unit: l.unit,
-      quantity: String(num(l.quantity)), unit_price: String(num(l.unit_price)),
+      quantity: String(num(l.quantity)), ...linePrice(v.reagp, String(num(l.unit_price))),
     })),
   }
 }
@@ -170,7 +175,7 @@ export default function NewInvoicePage() {
 
   const defaults = (from?: Order): Values => ({
     ...companyDefaults(), customer_status: 'Cliente', mode: 'existing', company_id: from?.company_id ?? '',
-    contact_id: from && !from.company_id ? from.contact_id ?? '' : '', invoice_type: 'VDA', buyer_type: 'empresa', reagp: false, traceability: true,
+    contact_id: from?.contact_id ?? '', invoice_type: 'VDA', buyer_type: 'empresa', reagp: false, traceability: true,
     issue_date: todayInput(), operation_date: todayInput(), notes: '',
     lines: from?.items.length
       ? from.items.map((i) => ({ order_item_id: i.id, product_id: i.product_id, description: i.product_name, unit: i.unit, quantity: String(Number(i.quantity)), unit_price: '' }))
@@ -188,7 +193,9 @@ export default function NewInvoicePage() {
   // Live amounts from the server, for the lines that already have a valid quantity and price
   const valid = lines.map((l, index) => ({ index, quantity: String(num(l.quantity || '')), unit_price: String(num(l.unit_price || '')) }))
     .filter((l) => positive(lines[l.index].quantity) && nonNegative(lines[l.index].unit_price))
-  const live = useInvoiceTotals(valid.map(({ quantity, unit_price }) => ({ quantity, unit_price })), invoiceType, reagp)
+  const live = useInvoiceTotals(valid.map(({ quantity, unit_price }) => ({ quantity, ...linePrice(reagp, unit_price) })), invoiceType, reagp)
+  // A REAGP receipt asks for the final price: the base is that price without the compensation and the withholding
+  const reagpFactor = (1 + Number(config.data?.compensation_rate ?? 0)) * (1 - Number(config.data?.withholding_rate ?? 0))
   // Series without VAT (e.g. VDA receipts) hide every VAT reference
   const rate = Number(config.data?.vat_rates?.[invoiceType] ?? config.data?.vat_rate ?? 0.1)
   const withVat = rate > 0
@@ -216,10 +223,11 @@ export default function NewInvoicePage() {
     setValue('reagp', next.reagp)
     setValue('buyer_type', next.buyer)
     setValue('traceability', next.traceability ?? false)
-    // The order keeps prices with VAT; the invoice asks for them without it
+    // The order keeps what the customer pays. A REAGP receipt asks for exactly that; the others, the price without VAT
     order?.items.forEach((item, i) => {
       if (item.agreed_unit_price_after_tax && form.getValues(`lines.${i}.order_item_id`) === item.id) {
-        setValue(`lines.${i}.unit_price`, String(Math.round((Number(item.agreed_unit_price_after_tax) / (1 + rate)) * 10000) / 10000))
+        const agreed = Number(item.agreed_unit_price_after_tax)
+        setValue(`lines.${i}.unit_price`, String(Math.round((next.reagp ? agreed : agreed / (1 + rate)) * 10000) / 10000))
       }
     })
     setChosen(true)
@@ -255,17 +263,13 @@ export default function NewInvoicePage() {
   )
 
   if (!chosen) {
-    const options = kind === 'vda'
-      ? [
-          { label: 'Empresa', hint: 'Con los datos fiscales de la empresa', pick: () => choose({ reagp: false, buyer: 'empresa' }) },
-          { label: 'Particular', hint: 'Ticket sin datos fiscales ni empresa', pick: () => choose({ reagp: false, buyer: 'particular' }) },
-        ]
-      : [
-          { label: 'Con trazabilidad', hint: 'Recibo y documento de trazabilidad', pick: () => choose({ reagp: true, buyer: 'empresa', traceability: true }) },
-          { label: 'Sin trazabilidad', hint: 'Solo el recibo', pick: () => choose({ reagp: true, buyer: 'empresa' }) },
-        ]
-    const allowed = options.filter((o) => !order || (order.company_id ? o.label !== 'Particular' : o.label === 'Particular'))
+    // A VDA receipt is always a ticket to an individual: the buyer's data is added when it becomes REAGP
+    const options = [
+      { label: 'Con trazabilidad', hint: 'Recibo y documento de trazabilidad', pick: () => choose({ reagp: true, buyer: 'empresa', traceability: true }) },
+      { label: 'Sin trazabilidad', hint: 'Solo el recibo', pick: () => choose({ reagp: true, buyer: 'empresa' }) },
+    ]
     const kinds = order && !order.company_id ? ['vda' as const] : (['vda', 'reagp'] as const)
+    const pickKind = (k: 'vda' | 'reagp') => (k === 'vda' ? choose({ reagp: false, buyer: 'particular' }) : setKind(k))
     return (
       <>
         <PageHeader title="Nueva factura" actions={<Link to="/crm/facturas"><Button variant="ghost">Volver a facturas</Button></Link>} />
@@ -274,16 +278,17 @@ export default function NewInvoicePage() {
           <h2 className="font-semibold">1. Tipo de recibo</h2>
           <div className="flex gap-2">
             {kinds.map((k) => (
-              <button type="button" key={k} aria-pressed={kind === k} onClick={() => setKind(k)} className={choice(kind === k)}>
+              <button type="button" key={k} aria-pressed={kind === k} onClick={() => pickKind(k)} className={choice(kind === k)}>
                 {k === 'vda' ? 'Recibo VDA' : 'Recibo REAGP'}
               </button>
             ))}
           </div>
-          {kind && (
+          <p className="text-xs text-muted">El recibo VDA se emite como particular; los datos fiscales de la empresa se añaden al pasarlo a Recibo REAGP.</p>
+          {kind === 'reagp' && (
             <>
-              <h2 className="font-semibold">2. {kind === 'vda' ? '¿A quién?' : '¿Con trazabilidad?'}</h2>
+              <h2 className="font-semibold">2. ¿Con trazabilidad?</h2>
               <div className="grid gap-2 sm:grid-cols-2">
-                {allowed.map((o) => (
+                {options.map((o) => (
                   <button type="button" key={o.label} onClick={o.pick} className="flex min-h-16 flex-col rounded-lg border border-border bg-card px-3 py-2 text-left hover:border-primary">
                     <span className="font-medium">{o.label}</span>
                     <span className="text-xs text-muted">{o.hint}</span>
@@ -414,8 +419,14 @@ export default function NewInvoicePage() {
                 <Field label="Descripción en la factura *" error={errors.lines?.[i]?.description?.message}><Input {...register(`lines.${i}.description`)} /></Field>
                 <Field label="Cantidad *" error={errors.lines?.[i]?.quantity?.message}><Input inputMode="decimal" {...register(`lines.${i}.quantity`)} /></Field>
                 <Field label="Unidad *" error={errors.lines?.[i]?.unit?.message}><Input list="units" {...register(`lines.${i}.unit`)} /></Field>
-                <Field label={withVat ? 'Precio por unidad (sin IVA) *' : 'Precio por unidad *'} error={errors.lines?.[i]?.unit_price?.message}>
+                <Field label={reagp ? 'Precio final por unidad (lo que paga el cliente) *' : withVat ? 'Precio por unidad (sin IVA) *' : 'Precio por unidad *'}
+                  error={errors.lines?.[i]?.unit_price?.message}>
                   <Input inputMode="decimal" placeholder="0,00" readOnly={!!agreedLine(i)} {...register(`lines.${i}.unit_price`)} />
+                  {reagp && nonNegative(lines[i]?.unit_price ?? '') && (
+                    <span className="text-xs font-normal text-muted">
+                      Base: {eur(num(lines[i].unit_price) / reagpFactor)}/{lines[i].unit || 'ud'} (la compensación y la retención se calculan sobre ella)
+                    </span>
+                  )}
                   {order && lines[i]?.order_item_id && (
                     <span className="text-xs font-normal text-muted">
                       {agreedLine(i) ? 'Precio acordado en el pedido.' : 'El pedido no tiene precio: el que pongas se guardará en él.'}
@@ -423,7 +434,7 @@ export default function NewInvoicePage() {
                   )}
                 </Field>
                 <div className="flex items-end justify-between">
-                  <span className="text-sm">{withVat ? 'Total sin IVA' : 'Total'}: <b>{lineAmount(i)}</b></span>
+                  <span className="text-sm">{withVat ? 'Total sin IVA' : reagp ? 'Base' : 'Total'}: <b>{lineAmount(i)}</b></span>
                   {fields.length > 1 && (
                     <button type="button" aria-label="Quitar línea" onClick={() => remove(i)} className="rounded-lg p-2 hover:bg-primary-soft"><Trash2 className="size-5" /></button>
                   )}
@@ -462,13 +473,13 @@ export default function NewInvoicePage() {
               </div>
             ) : <p className="text-muted">Particular: ticket sin datos fiscales.</p>}
             <table className="w-full text-left">
-              <thead className="text-muted"><tr><th>Descripción</th><th className="text-right">Cant.</th><th className="text-right">Precio</th><th className="text-right">Total</th></tr></thead>
+              <thead className="text-muted"><tr><th>Descripción</th><th className="text-right">Cant.</th><th className="text-right">{reviewing.reagp ? 'Precio final' : 'Precio'}</th><th className="text-right">{reviewing.reagp ? 'Base' : 'Total'}</th></tr></thead>
               <tbody>
                 {reviewing.lines.map((l, i) => (
                   <tr key={i} className="border-t border-border">
                     <td className="py-1.5">{l.description}</td>
                     <td className="text-right">{l.quantity} {l.unit}</td>
-                    <td className="text-right">{eur(l.unit_price)}</td>
+                    <td className="text-right">{eur(l.final_unit_price ?? l.unit_price ?? 0)}</td>
                     <td className="text-right">{reviewTotals ? eur(reviewTotals.line_amounts[i]) : '…'}</td>
                   </tr>
                 ))}

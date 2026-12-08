@@ -36,7 +36,11 @@ export default function ContactDetailPage() {
           <div className="flex flex-wrap gap-2">
             {contact.customer_status && <Badge tone="green">{contact.customer_status}</Badge>}
             {contact.supplier_status && <Badge tone="yellow">Proveedor: {contact.supplier_status}</Badge>}
+            {contact.company && <span className="text-xs text-muted">(estado de la empresa)</span>}
           </div>
+        )}
+        {!contact.company && (contact.tax_id || contact.billing_address) && (
+          <p className="text-muted">{[contact.tax_id && `DNI/NIE: ${contact.tax_id}`, contact.billing_address].filter(Boolean).join(' · ')}</p>
         )}
         {contact.phone && <a href={`tel:${contact.phone}`} className="flex items-center gap-2"><Phone className="size-4" /> {contact.phone}</a>}
         {contact.email && <a href={`mailto:${contact.email}`} className="flex items-center gap-2"><Mail className="size-4" /> {contact.email}</a>}

@@ -35,6 +35,12 @@ def create_contact(data: s.ContactIn, db: Session = Depends(get_db)):
     return svc.create_contact(db, data)
 
 
+@router.put("/{contact_id}/customer-status", response_model=s.ContactOut)
+def set_customer_status(contact_id: uuid.UUID, data: s.ContactStatusUpdate, db: Session = Depends(get_db)):
+    """Move a private customer to another step of the customer pipeline."""
+    return svc.set_contact_status(db, contact_id, data.customer_status)
+
+
 @router.get("/{contact_id}", response_model=s.ContactOut)
 def get_contact(contact_id: uuid.UUID, db: Session = Depends(get_db)):
     """Return one contact."""

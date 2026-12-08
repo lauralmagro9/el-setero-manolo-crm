@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { Controller, useWatch, type UseFormReturn } from 'react-hook-form'
 import { z } from 'zod'
 import { parseAddress } from '@/lib/hooks'
-import { COMPANY_TYPES, ROLES, type Company } from '@/lib/types'
+import { COMPANY_TYPES, CUSTOMER_STATUSES, PAYMENT_METHODS, ROLES, SUPPLIER_STATUSES, type Company } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { Field, Input, Textarea } from './ui'
+import { Field, Input, Select, Textarea } from './ui'
 
 /** Rules for the company fields. With `strict`, roles, type and the fiscal data are mandatory. */
 export function companyShape(strict: boolean) {
@@ -18,6 +18,8 @@ export function companyShape(strict: boolean) {
     type: strict ? z.array(z.enum(COMPANY_TYPES)).min(1, 'Elige al menos un tipo') : z.array(z.enum(COMPANY_TYPES)),
     customer_status: z.string(), supplier_status: z.string(), description: z.string(),
     billing_name: required('Obligatorio'), billing_address: required('Obligatorio'),
+    payment_terms_days: z.string().refine((v) => v === '' || (/^\d+$/.test(v) && Number(v) <= 365), 'Días entre 0 y 365'),
+    preferred_payment_method: z.string(),
   }
 }
 
@@ -39,6 +41,8 @@ export function companyDefaults(company?: Company): CompanyValues {
     customer_status: company?.customer_status ?? '', supplier_status: company?.supplier_status ?? '',
     description: company?.description ?? '',
     billing_name: company?.billing_name ?? '', billing_address: company?.billing_address ?? '',
+    payment_terms_days: company?.payment_terms_days?.toString() ?? '',
+    preferred_payment_method: company?.preferred_payment_method ?? '',
   }
 }
 
@@ -116,6 +120,38 @@ function useAddressSync(form: UseFormReturn<CompanyValues>) {
   return { looking, lookup, onBillingChange, onManual }
 }
 
+/**
+ * The commercial status of the company, as a customer and as a supplier. Each select shows only when the
+ * company has that role (and never from an invoice), so a lead can be marked "Contactado" even before it has any contact person.
+ */
+function StatusFields({ form, hideRole }: { form: UseFormReturn<CompanyValues>; hideRole: boolean }) {
+  const roles = useWatch({ control: form.control, name: 'roles' })
+  const asCustomer = roles.includes('Cliente')
+  const asSupplier = roles.includes('Proveedor')
+  // From an invoice the company is always created as a customer with status "Cliente"
+  if (hideRole || (!asCustomer && !asSupplier)) return null
+  return (
+    <div className="grid gap-4 sm:grid-cols-2">
+      {asCustomer && (
+        <Field label="Estado como cliente">
+          <Select {...form.register('customer_status')}>
+            <option value="">—</option>
+            {CUSTOMER_STATUSES.map((s) => <option key={s}>{s}</option>)}
+          </Select>
+        </Field>
+      )}
+      {asSupplier && (
+        <Field label="Estado como proveedor">
+          <Select {...form.register('supplier_status')}>
+            <option value="">—</option>
+            {SUPPLIER_STATUSES.map((s) => <option key={s}>{s}</option>)}
+          </Select>
+        </Field>
+      )}
+    </div>
+  )
+}
+
 /** The inputs of a company (including its fiscal data), bound to a parent react-hook-form. */
 export default function CompanyFields({ form, billingRequired = false, hideRole = false, contactInRow = false }: {
   form: UseFormReturn<CompanyValues>
@@ -136,6 +172,7 @@ export default function CompanyFields({ form, billingRequired = false, hideRole 
           <Controller control={control} name="roles" render={({ field }) => <Chips options={ROLES} value={field.value} onChange={field.onChange} />} />
         </Field>
       )}
+      <StatusFields form={form} hideRole={hideRole} />
       <Field label="Tipo de negocio *" error={errors.type?.message}>
         <Controller control={control} name="type" render={({ field }) => <Chips options={COMPANY_TYPES} value={field.value} onChange={field.onChange} />} />
       </Field>
@@ -164,6 +201,19 @@ export default function CompanyFields({ form, billingRequired = false, hideRole 
         <Field label={`Dirección fiscal${star}`} error={errors.billing_address?.message}>
           <Input {...register('billing_address', { onChange: (e) => onBillingChange(e.target.value) })} />
         </Field>
+        {!hideRole && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Días para pagar" error={errors.payment_terms_days?.message}>
+              <Input inputMode="numeric" placeholder="Por defecto" {...register('payment_terms_days')} />
+            </Field>
+            <Field label="Forma de pago habitual">
+              <Select {...register('preferred_payment_method')}>
+                <option value="">—</option>
+                {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
+              </Select>
+            </Field>
+          </div>
+        )}
       </fieldset>
     </div>
   )

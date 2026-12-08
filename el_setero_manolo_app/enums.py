@@ -115,6 +115,21 @@ class InvoiceStatus(StrEnum):
     DRAFT = "borrador"
     ISSUED = "emitida"
     VOIDED = "anulada"
+    # A traceability document later covered by a REAGP receipt: kept, but the receipt is the one that counts
+    CONVERTED = "convertido"
+    # Replaced by a rectifying document: kept, but the rectifying one is the one that counts
+    RECTIFIED = "rectificada"
+    # A ticket to an individual replaced by a VDA receipt with the buyer's data (when it became a REAGP receipt)
+    SUBSTITUTED = "sustituido"
+
+
+# Stored states whose document no longer counts as a sale (another one replaced it, or it was voided)
+NOT_COUNTED_STATUSES = (
+    InvoiceStatus.DRAFT, InvoiceStatus.VOIDED, InvoiceStatus.CONVERTED, InvoiceStatus.RECTIFIED,
+    InvoiceStatus.SUBSTITUTED,
+)
+# Stored states of the documents that are final: shown in the invoices list (the others in their history)
+FINAL_STATUSES = (InvoiceStatus.ISSUED, InvoiceStatus.VOIDED)
 
 
 class InvoiceType(StrEnum):
@@ -123,6 +138,18 @@ class InvoiceType(StrEnum):
     VDA = "VDA"
     AGRARIAN = "Agrario"
     COMPANY = "Empresa"
+
+
+class RectificationType(StrEnum):
+    """How a rectifying document corrects the original one.
+
+    By substitution it replaces it completely (the original becomes "rectificada"): used when the
+    customer's fiscal data changes. By differences it holds only the adjustment (positive or negative
+    quantities) and both documents count: used when only prices or quantities change.
+    """
+
+    SUBSTITUTION = "sustitucion"
+    DIFFERENCES = "diferencias"
 
 
 class BuyerType(StrEnum):
@@ -187,6 +214,7 @@ class AlertType(StrEnum):
     MISSING_DELIVERY_DATE = "pedido_sin_fecha_entrega"
     NOTE_PROCESSED = "nota_procesada"
     INCOMPLETE_ORDER = "pedido_incompleto"
+    OVERDUE_PAYMENT = "cobro_vencido"
 
 
 class AlertSeverity(StrEnum):

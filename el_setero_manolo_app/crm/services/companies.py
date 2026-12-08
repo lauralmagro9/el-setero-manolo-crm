@@ -17,8 +17,8 @@ from .errors import ConflictError, NotFoundError
 
 logger = logging.getLogger(__name__)
 
-# Fields a company shares with all its contacts
-STATUS_FIELDS = ("customer_status", "supplier_status")
+# Commercial statuses: they belong to the company, or to the contact when it is a private customer
+STATUS_FIELDS = m.STATUS_FIELDS
 
 
 def list_companies(
@@ -83,10 +83,8 @@ def update_company(session: Session, company_id: uuid.UUID, data: s.CompanyUpdat
     """Apply the fields sent in `data` to a company."""
     company = get_company(session, company_id)
     changes = data.model_dump(mode="json", exclude_unset=True)
-    changed_statuses = [f for f in STATUS_FIELDS if f in changes and changes[f] != getattr(company, f)]
     for key, value in changes.items():
         setattr(company, key, value)
-    _copy_to_contacts(company, changed_statuses)
     _save(session, "CIF/NIF")
     return get_company(session, company_id)
 
@@ -97,16 +95,40 @@ def set_customer_status(
     """Move a company along the customer pipeline."""
     company = get_company(session, company_id)
     company.customer_status = status
-    _copy_to_contacts(company, ["customer_status"])
     session.commit()
     return company
 
 
-def _copy_to_contacts(company: m.Company, fields: list[str]) -> None:
-    """Give every contact of `company` the company's value of each status in `fields`."""
-    for contact in company.contacts:
-        for field in fields:
-            setattr(contact, field, getattr(company, field))
+def list_pipeline(session: Session, kind: str | None = None) -> list[s.PipelineCard]:
+    """Companies and private customers with a customer status, plus customers still without one.
+
+    `kind` "empresa" or "particular" keeps only one of them. Leads count even before the company
+    has the role Cliente: having a customer status is enough.
+    """
+    cards: list[s.PipelineCard] = []
+    if kind in (None, "empresa"):
+        companies = session.scalars(
+            select(m.Company).where(or_(
+                m.Company.customer_status.is_not(None),
+                cast(m.Company.roles, JSONB).contains([e.Role.CUSTOMER.value]),
+            )).order_by(func.lower(m.Company.name))
+        ).unique()
+        cards += [
+            s.PipelineCard(kind="empresa", id=c.id, name=c.name, city=c.city, phone=c.phone,
+                           customer_status=c.customer_status or e.CustomerStatus.CONTACTED)
+            for c in companies
+        ]
+    if kind in (None, "particular"):
+        contacts = session.scalars(
+            select(m.Contact).where(m.Contact.company_id.is_(None), m.Contact.customer_status.is_not(None))
+            .order_by(func.lower(m.Contact.first_name))
+        ).unique()
+        cards += [
+            s.PipelineCard(kind="particular", id=c.id, name=f"{c.first_name} {c.last_name or ''}".strip(),
+                           phone=c.phone, customer_status=c.customer_status)
+            for c in contacts
+        ]
+    return cards
 
 
 # --------------------------------------------------------------------- Contacts
@@ -126,23 +148,33 @@ def _in_section(section: e.ContactSection):
     return of_company
 
 
-def _sync_statuses(session: Session, contact: m.Contact, edited: list[str], joined: bool) -> None:
-    """Keep the statuses of a contact and its company equal.
+def _place_statuses(session: Session, contact: m.Contact, left: m.Company | None) -> None:
+    """Keep the commercial status where it belongs after creating or editing a contact.
 
-    A status set on the contact (`edited`) goes to the company and to all its contacts. When the
-    contact has just `joined` a company, an empty status takes the company's one instead.
+    A contact of a company has no status of its own: one it brings is given to the company when the
+    company has none yet (nothing already known about the company is overwritten), then cleared.
+    A contact that `left` a company to become a private customer starts with that company's status.
     """
-    if not contact.company_id:
-        return
-    company = get_company(session, contact.company_id)
-    session.refresh(company, ["contacts"])
-    pushed = [f for f in edited if not (joined and getattr(contact, f) is None)]
-    for field in pushed:
-        setattr(company, field, getattr(contact, field))
-    if joined:
-        for field in set(STATUS_FIELDS) - set(pushed):
-            setattr(contact, field, getattr(company, field))
-    _copy_to_contacts(company, pushed)
+    if contact.company_id:
+        company = get_company(session, contact.company_id)
+        for field in STATUS_FIELDS:
+            if getattr(contact, field) is not None and getattr(company, field) is None:
+                setattr(company, field, getattr(contact, field))
+            setattr(contact, field, None)
+    elif left is not None:
+        for field in STATUS_FIELDS:
+            if getattr(contact, field) is None:
+                setattr(contact, field, getattr(left, field))
+
+
+def set_contact_status(session: Session, contact_id: uuid.UUID, status: e.CustomerStatus | None) -> m.Contact:
+    """Move a private customer along the customer pipeline (a company's contact follows its company)."""
+    contact = get_contact(session, contact_id)
+    if contact.company_id:
+        raise ConflictError("El estado de este contacto es el de su empresa: cámbialo en la empresa")
+    contact.customer_status = status
+    session.commit()
+    return contact
 
 
 def list_contacts(
@@ -191,9 +223,11 @@ def create_contact(session: Session, data: s.ContactIn) -> m.Contact:
     if data.company_id:
         get_company(session, data.company_id)
     contact = m.Contact(**data.model_dump())
+    # Statuses are placed before anything is written (a company contact cannot be saved with them)
+    with session.no_autoflush:
+        _place_statuses(session, contact, left=None)
     session.add(contact)
     session.flush()
-    _sync_statuses(session, contact, [f for f in STATUS_FIELDS if getattr(data, f) is not None], joined=True)
     if contact.is_primary and contact.company_id:
         _unset_other_primaries(session, contact.company_id, keep=contact.id)
     session.commit()
@@ -206,12 +240,12 @@ def update_contact(session: Session, contact_id: uuid.UUID, data: s.ContactUpdat
     changes = data.model_dump(exclude_unset=True)
     if changes.get("company_id"):
         get_company(session, changes["company_id"])
-    joined = "company_id" in changes and changes["company_id"] != contact.company_id
-    edited = [f for f in STATUS_FIELDS if f in changes and changes[f] != getattr(contact, f)]
-    for key, value in changes.items():
-        setattr(contact, key, value)
+    left = contact.company if "company_id" in changes and changes["company_id"] != contact.company_id else None
+    with session.no_autoflush:
+        for key, value in changes.items():
+            setattr(contact, key, value)
+        _place_statuses(session, contact, left)
     session.flush()
-    _sync_statuses(session, contact, edited, joined)
     if contact.is_primary and contact.company_id:
         _unset_other_primaries(session, contact.company_id, keep=contact.id)
     session.commit()

@@ -51,6 +51,8 @@ class CompanyIn(BaseModel):
     customer_status: e.CustomerStatus | None = None
     supplier_status: e.SupplierStatus | None = None
     description: str | None = None
+    payment_terms_days: int | None = Field(default=None, ge=0, le=365)
+    preferred_payment_method: e.PaymentMethod | None = None
 
     @model_validator(mode="after")
     def _default_billing_address(self):
@@ -79,6 +81,8 @@ class CompanyUpdate(BaseModel):
     customer_status: e.CustomerStatus | None = None
     supplier_status: e.SupplierStatus | None = None
     description: str | None = None
+    payment_terms_days: int | None = Field(default=None, ge=0, le=365)
+    preferred_payment_method: e.PaymentMethod | None = None
 
     @field_validator("name", "roles", "type")
     @classmethod
@@ -131,6 +135,8 @@ class CompanyOut(ORMModel):
     customer_status: e.CustomerStatus | None
     supplier_status: e.SupplierStatus | None
     description: str | None
+    payment_terms_days: int | None = None
+    preferred_payment_method: e.PaymentMethod | None = None
     primary_contact: PrimaryContactOut | None
 
 
@@ -155,8 +161,11 @@ class ContactIn(BaseModel):
     phone: str | None = Field(default=None, max_length=20)
     email: str | None = Field(default=None, max_length=200)
     is_primary: bool = False
+    # Only private customers (no company) keep their own status; a company's contact uses the company's
     customer_status: e.CustomerStatus | None = None
     supplier_status: e.SupplierStatus | None = None
+    tax_id: str | None = Field(default=None, max_length=30)
+    billing_address: str | None = Field(default=None, max_length=300)
     summary: str | None = None
 
 
@@ -172,6 +181,8 @@ class ContactUpdate(BaseModel):
     is_primary: bool | None = None
     customer_status: e.CustomerStatus | None = None
     supplier_status: e.SupplierStatus | None = None
+    tax_id: str | None = Field(default=None, max_length=30)
+    billing_address: str | None = Field(default=None, max_length=300)
     summary: str | None = None
 
     @field_validator("first_name", "is_primary")
@@ -202,16 +213,47 @@ class ContactOut(ORMModel):
     phone: str | None
     email: str | None
     is_primary: bool
-    customer_status: e.CustomerStatus | None
-    supplier_status: e.SupplierStatus | None
+    # The status that applies: the company's one, or the contact's own for a private customer
+    customer_status: e.CustomerStatus | None = Field(validation_alias="current_customer_status")
+    supplier_status: e.SupplierStatus | None = Field(validation_alias="current_supplier_status")
+    tax_id: str | None
+    billing_address: str | None
     summary: str | None
     company: CompanyRef | None
 
 
+class StatusChangeOut(ORMModel):
+    """One change of a commercial status."""
+
+    field: str
+    old_value: str | None
+    new_value: str | None
+    changed_at: datetime
+    created_by: str | None
+
+
 class CompanyDetail(CompanyOut):
-    """A company with its contacts."""
+    """A company with its contacts and the history of its statuses (newest first)."""
 
     contacts: list[ContactOut]
+    status_changes: list[StatusChangeOut] = []
+
+
+class ContactStatusUpdate(BaseModel):
+    """Move a private customer to another step of the customer pipeline."""
+
+    customer_status: e.CustomerStatus | None
+
+
+class PipelineCard(BaseModel):
+    """A company or a private customer in the pipeline."""
+
+    kind: Literal["empresa", "particular"]
+    id: uuid.UUID
+    name: str
+    city: str | None = None
+    phone: str | None = None
+    customer_status: e.CustomerStatus
 
 
 # ------------------------------------------------------------------ Interactions
@@ -353,12 +395,12 @@ class LotAlert(ORMModel):
 
 
 class SalesPeriod(BaseModel):
-    """Delivered orders from `start` to today."""
+    """Sales from `start` to today: the documents that count, by date of operation."""
 
     start: date
-    total: Decimal
-    orders: int
-    orders_missing_price: int  # orders with some line without agreed price (it adds nothing)
+    total: Decimal  # revenue: base + REAGP compensation of the documents
+    documents: int
+    undocumented_orders: int  # delivered orders of the period that have no document yet
 
 
 class SalesSummaryOut(BaseModel):
@@ -371,6 +413,81 @@ class SalesSummaryOut(BaseModel):
     undelivered_total: Decimal
     undelivered_orders: int
     undelivered_missing_price: int
+
+
+class MonthRevenue(BaseModel):
+    """Revenue of one month."""
+
+    month: str  # YYYY-MM
+    revenue: Decimal
+    documents: int
+    kilos: Decimal
+
+
+class CustomerRevenue(BaseModel):
+    """What one customer bought in the period."""
+
+    company_id: uuid.UUID | None
+    name: str
+    revenue: Decimal
+    documents: int
+    share: Decimal  # fraction of the period's revenue
+    avg_days_to_pay: Decimal | None  # documents fully paid only
+
+
+class GroupRevenue(BaseModel):
+    """Revenue of a group (e.g. a type of customer)."""
+
+    label: str
+    revenue: Decimal
+    documents: int
+
+
+class ProductRevenue(BaseModel):
+    """Sales of a product: kilos, base and, where the lot cost is known, the margin."""
+
+    product: str
+    kilos: Decimal
+    base: Decimal
+    avg_price_per_kg: Decimal | None
+    cost: Decimal | None  # of the lines whose lot cost is known
+    margin: Decimal | None  # base - cost of those same lines, as a fraction of their base
+
+
+class WasteRow(BaseModel):
+    """Stock written off for one reason."""
+
+    reason: str
+    quantity: Decimal
+    cost: Decimal
+
+
+class FunnelStep(BaseModel):
+    """How many customers (companies and private customers) reached a status."""
+
+    status: str
+    count: int
+
+
+class AnalyticsOut(BaseModel):
+    """Figures to decide: sales, customers, products, waste, funnel and collection."""
+
+    start: date
+    end: date
+    revenue: Decimal
+    documents: int
+    kilos: Decimal
+    avg_price_per_kg: Decimal | None
+    by_month: list[MonthRevenue]
+    top_customers: list[CustomerRevenue]
+    concentration: Decimal  # share of the revenue of the biggest [analytics] concentration_customers
+    by_customer_type: list[GroupRevenue]
+    by_product: list[ProductRevenue]
+    waste: list[WasteRow]
+    funnel: list[FunnelStep]
+    conversion_rate: Decimal | None  # reached "Cliente" / had any status, among those that moved in the period
+    avg_days_to_customer: Decimal | None
+    avg_days_to_pay: Decimal | None
 
 
 class DashboardOut(BaseModel):
@@ -445,22 +562,33 @@ class ProductOut(ORMModel):
 # ---------------------------------------------------------------------- Invoices
 
 
-class InvoiceLineIn(BaseModel):
-    """One line of an invoice (the unit price is before VAT); the product is mandatory."""
+class PreviewLineIn(BaseModel):
+    """What is needed to total a line before the product is even chosen.
+
+    The price is either the base one (`unit_price`, before VAT and REAGP amounts) or the final one
+    (`final_unit_price`, what the customer pays per unit); with the final one the base is worked out
+    so the document totals exactly quantity x final price.
+    """
+
+    quantity: Decimal = Field(gt=0, max_digits=12, decimal_places=3)
+    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=4)
+    final_unit_price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=4)
+
+    @model_validator(mode="after")
+    def _has_a_price(self):
+        """One of the two prices is needed."""
+        if self.unit_price is None and self.final_unit_price is None:
+            raise ValueError("Falta el precio de la línea")
+        return self
+
+
+class InvoiceLineIn(PreviewLineIn):
+    """One line of an invoice; the product is mandatory."""
 
     product_id: uuid.UUID
     description: str = Field(min_length=1)
     unit: str = Field(min_length=1, max_length=20)
-    quantity: Decimal = Field(gt=0, max_digits=12, decimal_places=3)
-    unit_price: Decimal = Field(ge=0, max_digits=12, decimal_places=4)
     order_item_id: uuid.UUID | None = None  # line of the order being invoiced (`order_id`)
-
-
-class PreviewLineIn(BaseModel):
-    """What is needed to total a line before the product is even chosen."""
-
-    quantity: Decimal = Field(gt=0, max_digits=12, decimal_places=3)
-    unit_price: Decimal = Field(ge=0, max_digits=12, decimal_places=4)
 
 
 class InvoicePreviewIn(BaseModel):
@@ -498,9 +626,10 @@ class InvoiceCreate(BaseModel):
     """Everything needed to issue an invoice.
 
     A receipt to a company belongs to a single one: either existing (`company_id`, whose billing
-    data is copied into the invoice) or new (`new_company`). A VDA receipt to an individual
-    (`buyer_type` "particular") is a plain ticket: no company and no customer data.
-    A REAGP receipt (`reagp`) is always to a company. Dates default to today.
+    data is copied into the invoice) or new (`new_company`). A plain VDA receipt is always a ticket
+    to an individual (`buyer_type` "particular"): no company and no customer data; it gets the
+    buyer's data only when it becomes a REAGP receipt. A REAGP receipt (`reagp`) is always to a
+    company. Dates default to today.
     """
 
     invoice_type: e.InvoiceType = e.InvoiceType.VDA
@@ -536,6 +665,8 @@ class InvoiceCreate(BaseModel):
             raise ValueError("El recibo a particular y el REAGP solo existen en la serie VDA")
         if self.reagp and individual:
             raise ValueError("El recibo REAGP es siempre a una empresa")
+        if self.invoice_type == e.InvoiceType.VDA and not self.reagp and not individual:
+            raise ValueError("El recibo VDA se emite siempre como particular: los datos fiscales se ponen al pasarlo a REAGP")
         return self
 
     @model_validator(mode="after")
@@ -547,6 +678,118 @@ class InvoiceCreate(BaseModel):
         if any(line.unit.strip().lower() != unit for line in self.lines):
             raise ValueError(f"En un recibo REAGP con trazabilidad todas las líneas deben ir en {unit}")
         return self
+
+
+class InvoiceConvertIn(BaseModel):
+    """A traceability document (VDA receipt) to cover with a REAGP receipt.
+
+    When it was issued to an individual, the company that receives the REAGP receipt is chosen
+    (`company_id`) or created (`new_company`). Dates default to today (issue) and to the date of the
+    document (operation).
+    """
+
+    source_id: uuid.UUID
+    company_id: uuid.UUID | None = None
+    new_company: NewInvoiceCompany | None = None
+    issue_date: date | None = None
+    operation_date: date | None = None
+    notes: str | None = None
+
+    @model_validator(mode="after")
+    def _at_most_one_company(self):
+        """An existing company or a new one, never both."""
+        if self.company_id and self.new_company:
+            raise ValueError("Indica una empresa existente o una nueva, no las dos")
+        return self
+
+
+class InvoiceVoidIn(BaseModel):
+    """Why an issued document is voided (it is kept, but no longer counts)."""
+
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class InvoiceRectifyIn(BaseModel):
+    """A rectifying document, given with the right lines and fiscal data of the original.
+
+    When the customer's fiscal data changes (only documents to a company; it defaults to the one of
+    the original) it is a rectification by substitution: the original becomes "rectificada". Otherwise it
+    is by differences: only the adjustment is issued and the original keeps counting. `update_client`
+    also saves the new data in the company record.
+    """
+
+    reason: str = Field(min_length=1, max_length=1000)
+    lines: list[InvoiceLineIn] = Field(min_length=1)
+    issue_date: date | None = None
+    operation_date: date | None = None  # defaults to the one of the original
+    notes: str | None = None
+    customer_name: str | None = Field(default=None, min_length=1, max_length=200)
+    customer_tax_id: str | None = Field(default=None, min_length=1, max_length=30)
+    customer_address: str | None = Field(default=None, min_length=1, max_length=300)
+    update_client: bool = False
+
+    @model_validator(mode="after")
+    def _update_needs_data(self):
+        """Updating the company record needs the fiscal data to save."""
+        if self.update_client and not (self.customer_name or self.customer_tax_id or self.customer_address):
+            raise ValueError("Indica los datos fiscales que se guardan en la ficha del cliente")
+        return self
+
+
+class FiscalData(BaseModel):
+    """Fiscal data of a customer: on a document (as issued) or in the company record (today)."""
+
+    name: str | None
+    tax_id: str | None
+    address: str | None
+
+
+class HistoryLink(BaseModel):
+    """How a document relates to an earlier one: it replaces it, rectifies it or has it as traceability.
+
+    A traceability number of a receipt's own is no document of its own (`id` is None); its entry is
+    "emitido_con" the receipt it came with.
+    """
+
+    relation: Literal["sustituye", "rectifica", "trazabilidad", "emitido_con"]
+    id: uuid.UUID | None
+    invoice_number: str | None
+
+
+class InvoiceHistoryEntry(BaseModel):
+    """One document of the story of a sale (tickets, VDA receipts, REAGP receipts and rectifications)."""
+
+    id: uuid.UUID | None  # None: a traceability number issued with a receipt, not a document of its own
+    invoice_number: str | None
+    traceability_number: str | None
+    status: e.InvoiceStatus
+    issue_date: date | None
+    # recibo_vda, recibo_vda_empresa, recibo_reagp, rectificativo, trazabilidad_rectificativa,
+    # trazabilidad_propia (a receipt's own traceability number) or otro
+    kind: str
+    rectification_type: e.RectificationType | None
+    current: bool  # the document being read
+    links: list[HistoryLink]  # relations to earlier documents of the story
+
+
+class FiscalChangeAlert(BaseModel):
+    """An issued document whose company changed its fiscal data since: to rectify or to dismiss."""
+
+    invoice: "InvoiceRef"
+    issue_date: date | None
+    company_id: uuid.UUID
+    company_name: str
+    printed: FiscalData  # the data on the document
+    current: FiscalData  # the data of the company today
+
+
+class InvoiceRef(ORMModel):
+    """Number and id of a related document."""
+
+    id: uuid.UUID
+    invoice_number: str | None
+    status: e.InvoiceStatus
+    traceability_number: str | None = None
 
 
 class InvoiceTotals(BaseModel):
@@ -589,6 +832,19 @@ class InvoiceLineOut(ORMModel):
     tax_rate: Decimal
 
 
+class CurrentLineOut(ORMModel):
+    """A line of a document as it stands with its rectifications by differences (not stored as such)."""
+
+    product_id: uuid.UUID | None
+    product_name: str | None
+    species: str | None
+    description: str
+    unit: str
+    quantity: Decimal
+    unit_price: Decimal
+    tax_rate: Decimal
+
+
 class InvoiceOut(ORMModel):
     """An invoice with its lines and totals."""
 
@@ -617,6 +873,33 @@ class InvoiceOut(ORMModel):
     order_id: uuid.UUID | None = None
     contact: ContactRef | None = None  # contact of the order of the invoice
     paid: bool = False  # derived from the payments (view invoice_balance)
+    paid_amount: Decimal = Decimal("0")
+    outstanding_amount: Decimal = Decimal("0")
+    balance_status: str | None = None  # status of the view: also "pagada" and "vencida"
+    payments: list[PaymentOut] = []
+    due_date: date | None = None
+    void_reason: str | None = None
+    voided_at: datetime | None = None
+    rectification_reason: str | None = None
+    rectification_type: e.RectificationType | None = None  # only on rectifying documents
+    rectified_invoice: InvoiceRef | None = None  # the document this one rectifies
+    rectified_by: InvoiceRef | None = None  # the document that replaces this one (by substitution)
+    differences: list[InvoiceRef] = []  # issued rectifications by differences of this document
+    replaced_documents: list[InvoiceRef] = []  # a rectification by substitution: its original and its differences
+    current_items: list[CurrentLineOut] | None = None  # its lines with those differences applied, if any
+    due_amount: Decimal = Decimal("0")  # collected on it: its total plus its rectifications by differences
+    collected_on: InvoiceRef | None = None  # a rectification by differences: the original it is collected on
+    current_total: Decimal | None = None  # what the sale amounts to with every rectification by differences
+    chain_end: InvoiceRef | None = None  # the later rectification by differences to rectify or void instead
+    sources: list[InvoiceRef] = []  # the traceability document covered by this REAGP receipt
+    converted_into: InvoiceRef | None = None  # the REAGP receipt that covers this document
+    convertible: bool = False  # a traceability document that can still become a REAGP receipt
+    replaces: InvoiceRef | None = None  # the ticket to an individual this VDA receipt replaces
+    replaced_by: InvoiceRef | None = None  # the VDA receipt with the buyer's data that replaces this ticket
+    suggested_company: CompanyRef | None = None  # tickets: the company of its contact, to convert to REAGP
+    fiscal_data_changed: bool = False  # the company's fiscal data is no longer the one on the document
+    current_fiscal_data: FiscalData | None = None  # the company's fiscal data today (documents to a company)
+    history: list[InvoiceHistoryEntry] = []  # the story of the sale, newest first (only when reading one)
 
 
 # ------------------------------------------------------------------------ Alerts
@@ -679,9 +962,60 @@ class InvoiceContactIn(BaseModel):
 
 
 class InvoicePaymentIn(BaseModel):
-    """Whether an invoice has been paid."""
+    """Whether an invoice has been paid; when paid, optionally how and when (default: now)."""
 
     paid: bool
+    method: e.PaymentMethod | None = None
+    paid_at: datetime | None = None
+
+
+class PaymentIn(BaseModel):
+    """A payment received against a document (it may be partial)."""
+
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    paid_at: datetime | None = None  # default: now
+    method: e.PaymentMethod | None = None
+    reference: str | None = Field(default=None, max_length=200)
+
+
+class PaymentOut(ORMModel):
+    """A payment as stored."""
+
+    id: uuid.UUID
+    amount: Decimal
+    paid_at: datetime
+    method: e.PaymentMethod | None
+    reference: str | None
+
+
+class ReceivableOut(BaseModel):
+    """A document with something still to collect."""
+
+    id: uuid.UUID
+    invoice_number: str | None
+    customer_name: str | None
+    company_id: uuid.UUID | None
+    issue_date: date | None
+    due_date: date | None
+    days_overdue: int  # 0 when not due yet
+    outstanding: Decimal
+
+
+class AgingBucket(BaseModel):
+    """What is owed, grouped by how late it is."""
+
+    label: str
+    total: Decimal
+    count: int
+
+
+class ReceivablesOut(BaseModel):
+    """Everything still to collect: by lateness and document by document (most overdue first)."""
+
+    total: Decimal
+    overdue_total: Decimal
+    buckets: list[AgingBucket]
+    invoices: list[ReceivableOut]
 
 
 class InvoiceEmailStatusIn(BaseModel):

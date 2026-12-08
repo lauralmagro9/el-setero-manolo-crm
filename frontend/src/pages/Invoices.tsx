@@ -1,15 +1,15 @@
-import { Download, Plus, Search } from 'lucide-react'
+import { Download, Plus, Search, Wallet } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import ContactPicker from '@/components/ContactPicker'
-import DeleteButton from '@/components/DeleteButton'
+import { FiscalChangedBadge, STATUS_TONE } from '@/components/InvoiceBadges'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Input, Modal, PageHeader, Select, Spinner, StatusSelect } from '@/components/ui'
 import {
   downloadInvoicePdf, downloadTraceabilityPdf, resendInvoice, setInvoiceContact, setInvoiceEmailStatus, setInvoicePaid, useApiMutation, useInvoiceConfig,
   useInvoices,
 } from '@/lib/hooks'
-import type { EmailStatus, Invoice } from '@/lib/types'
-import { formatDate, fullName } from '@/lib/utils'
+import { INVOICE_STATUS_LABELS, type EmailStatus, type Invoice, type InvoiceRef } from '@/lib/types'
+import { formatDate, formatMoney, fullName } from '@/lib/utils'
 
 const emailLabel: Record<EmailStatus, string> = { pending: 'Pendiente de envío', sent: 'Enviada', failed: 'Error de envío' }
 const emailTone = { pending: 'yellow', sent: 'green', failed: 'red' } as const
@@ -38,8 +38,17 @@ function ReceiptContact({ invoice }: { invoice: Invoice }) {
   )
 }
 
-/** One invoice with its actions: a table row with `asRow`, otherwise a card. */
+/** "label NUMBER" for a related document, linking to its page. */
+function Related({ label, doc }: { label: string; doc: InvoiceRef | null }) {
+  return doc ? <Link to={`/crm/facturas/${doc.id}`} className="text-xs text-muted hover:underline">{label} {doc.invoice_number}</Link> : null
+}
+
+/**
+ * One final invoice: a table row with `asRow`, otherwise a card. Collecting, converting, rectifying
+ * and voiding are done from its own page (the number links to it).
+ */
 function Row({ invoice, asRow = false }: { invoice: Invoice; asRow?: boolean }) {
+  const issued = invoice.status === 'emitida'
   const resend = useApiMutation(() => resendInvoice(invoice.id))
   const payment = useApiMutation((paid: boolean) => setInvoicePaid(invoice.id, paid))
   const marking = useApiMutation((sent: boolean) => setInvoiceEmailStatus(invoice.id, sent))
@@ -61,6 +70,23 @@ function Row({ invoice, asRow = false }: { invoice: Invoice; asRow?: boolean }) 
       <Badge>{invoice.invoice_type}</Badge>
       {Number(invoice.compensation_rate ?? 0) > 0 && <Badge>REAGP</Badge>}
       {invoice.traceability_number && <span className="text-xs text-muted">Trazabilidad {invoice.traceability_number}</span>}
+      {invoice.status !== 'emitida' && <Badge tone={STATUS_TONE[invoice.status]}>{INVOICE_STATUS_LABELS[invoice.status]}</Badge>}
+      {invoice.fiscal_data_changed && <FiscalChangedBadge />}
+      <Related label="Convertido en" doc={invoice.converted_into} />
+      <Related label={invoice.rectification_type === 'diferencias' ? 'Rectifica por diferencias a' : 'Rectifica a'} doc={invoice.rectified_invoice} />
+      {invoice.differences.length > 0 && (
+        <span className="text-xs text-muted">Rectificado por diferencias: {invoice.differences.map((d) => d.invoice_number).join(', ')}</span>
+      )}
+      <Related label="Sustituye a" doc={invoice.replaces} />
+      <Related label="Rectificada por" doc={invoice.rectified_by} />
+      {invoice.sources.length > 0 && (
+        <span className="text-xs text-muted">Cubre {invoice.sources.map((d) => d.invoice_number).join(', ')}</span>
+      )}
+      {invoice.void_reason && <span className="text-xs text-danger">Motivo: {invoice.void_reason}</span>}
+      {invoice.balance_status === 'vencida' && <Badge tone="red">Vencida</Badge>}
+      {issued && invoice.due_date && !invoice.paid && (
+        <span className="text-xs text-muted">Vence {formatDate(invoice.due_date)}</span>
+      )}
     </>
   )
   const emailStatus = (
@@ -78,13 +104,18 @@ function Row({ invoice, asRow = false }: { invoice: Invoice; asRow?: boolean }) 
       )}
     </StatusSelect>
   )
-  const paidStatus = (
+  // A rectification by differences is collected on the document it rectifies
+  const paidStatus = invoice.rectification_type === 'diferencias' && invoice.rectified_invoice ? (
+    <span className="text-xs text-muted">Se cobra en {(invoice.collected_on ?? invoice.rectified_invoice).invoice_number}</span>
+  ) : (
     <StatusSelect
       aria-label={`Estado del pago de ${invoice.invoice_number}`} tone={invoice.paid ? 'green' : 'yellow'}
-      value={invoice.paid ? 'paid' : 'unpaid'} disabled={payment.isPending}
+      value={invoice.paid ? 'paid' : 'unpaid'} disabled={payment.isPending || !issued}
       onChange={(e) => payment.mutate(e.target.value === 'paid')}
     >
-      <option value="unpaid">Pendiente de pago</option>
+      <option value="unpaid">
+        {Number(invoice.paid_amount) > 0 ? `Pendiente ${formatMoney(invoice.outstanding_amount)}` : 'Pendiente de pago'}
+      </option>
       <option value="paid">Pagada</option>
     </StatusSelect>
   )
@@ -94,8 +125,7 @@ function Row({ invoice, asRow = false }: { invoice: Invoice; asRow?: boolean }) 
       {invoice.traceability_number && (
         <Button variant="outline" className="min-h-9" onClick={() => downloadTraceabilityPdf(invoice).catch(setError)}><Download className="size-4" /> Trazabilidad</Button>
       )}
-      <DeleteButton iconOnly path={`/invoices/${invoice.id}`} label="Borrar factura"
-        confirmText={`¿Borrar la factura ${invoice.invoice_number}? Dejará de verse en la aplicación junto con su pedido y su número no se reutilizará.`} />
+      <Link to={`/crm/facturas/${invoice.id}`}><Button variant="ghost" className="min-h-9">Ver</Button></Link>
     </>
   )
   const problems = (
@@ -108,7 +138,7 @@ function Row({ invoice, asRow = false }: { invoice: Invoice; asRow?: boolean }) 
   if (asRow) {
     return (
       <tr className="border-t border-border align-top">
-        <td className="p-3 font-semibold">{invoice.invoice_number}</td>
+        <td className="p-3 font-semibold"><Link to={`/crm/facturas/${invoice.id}`} className={linkStyle}>{invoice.invoice_number}</Link></td>
         <td className="p-3">{date}</td>
         <td className="p-3">{customer}{receiptContact}</td>
         <td className="p-3"><div className="flex flex-col items-start gap-1">{kind}</div></td>
@@ -124,7 +154,7 @@ function Row({ invoice, asRow = false }: { invoice: Invoice; asRow?: boolean }) 
 
   return (
     <Card className="flex flex-col gap-2">
-      <span className="font-semibold">{invoice.invoice_number}</span>
+      <span className="font-semibold"><Link to={`/crm/facturas/${invoice.id}`} className={linkStyle}>{invoice.invoice_number}</Link></span>
       <p className="text-sm">{customer} <span className="text-muted">· {date}</span></p>
       {receiptContact}
       <div className="flex flex-wrap items-center gap-2">
@@ -140,14 +170,19 @@ function Row({ invoice, asRow = false }: { invoice: Invoice; asRow?: boolean }) 
 }
 
 export default function InvoicesPage() {
-  const [filters, setFilters] = useState({ search: '', email_status: '', page: 1 })
+  const [filters, setFilters] = useState({ search: '', email_status: '', convertible: '', page: 1 })
   const { data, isLoading, error } = useInvoices(filters)
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1
 
   return (
     <>
-      <PageHeader title="Facturas" actions={<Link to="/crm/facturas/nueva"><Button><Plus className="size-4" /> Nueva factura</Button></Link>} />
-      <div className="mb-4 grid gap-2 sm:grid-cols-2">
+      <PageHeader title="Facturas" actions={(
+        <div className="flex flex-wrap gap-2">
+          <Link to="/crm/cobros"><Button variant="outline"><Wallet className="size-4" /> Cobros pendientes</Button></Link>
+          <Link to="/crm/facturas/nueva"><Button><Plus className="size-4" /> Nueva factura</Button></Link>
+        </div>
+      )} />
+      <div className="mb-4 grid gap-2 sm:grid-cols-3">
         <div className="relative">
           <Search className="absolute top-3.5 left-3 size-4 text-muted" />
           <Input className="pl-9" placeholder="Buscar número o cliente…" value={filters.search}
@@ -158,6 +193,10 @@ export default function InvoicesPage() {
           <option value="pending">Pendiente de envío</option>
           <option value="sent">Enviada</option>
           <option value="failed">Error de envío</option>
+        </Select>
+        <Select aria-label="Documentos" value={filters.convertible} onChange={(e) => setFilters({ ...filters, convertible: e.target.value, page: 1 })}>
+          <option value="">Todos los documentos</option>
+          <option value="true">Trazabilidad sin Recibo REAGP</option>
         </Select>
       </div>
       <ErrorMessage error={error} />

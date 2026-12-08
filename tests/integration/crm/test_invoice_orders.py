@@ -5,7 +5,7 @@ from sqlalchemy import select
 from el_setero_manolo_app import models as m
 
 from tests.utils.factories import make_company, make_contact, make_product
-from tests.utils.invoice_api import BILLING, issue_invoice
+from tests.utils.invoice_api import BILLING, convert, issue_company_document, issue_invoice, kg_line, rectify
 
 
 class TestInvoiceOrder:
@@ -15,7 +15,7 @@ class TestInvoiceOrder:
         """The company gets an order with the same lines, whose invoice is pending payment."""
         product = make_product(session)
         company = make_company(session, **BILLING)
-        invoice = issue_invoice(client, product, buyer_type="empresa", company_id=str(company.id))
+        invoice = issue_company_document(client, session, product, company)
         orders = client.get("/api/orders", params={"company_id": str(company.id)}).json()["items"]
         assert [o["id"] for o in orders] == [invoice["order_id"]]
         assert orders[0]["status"] == "Entregado"
@@ -66,11 +66,36 @@ class TestInvoiceOrder:
         assert response.status_code == 200
         assert response.json()["notes"] == "Recogido"
 
-    def test_5_deleting_the_invoice_deletes_its_order(self, client, session, issuer):
-        """No orphan order stays after deleting the invoice."""
+    def test_5_voiding_the_invoice_cancels_its_order(self, client, session, issuer):
+        """The order an invoice created is cancelled when the invoice is voided, so it is not a sale."""
         invoice = issue_invoice(client, make_product(session))
-        assert client.delete(f"/api/invoices/{invoice['id']}").status_code == 204
-        assert client.get(f"/api/orders/{invoice['order_id']}").status_code == 404
+        assert client.post(f"/api/invoices/{invoice['id']}/void", json={"reason": "Error"}).status_code == 200
+        assert client.get(f"/api/orders/{invoice['order_id']}").json()["status"] == "Cancelado"
+
+    def test_6_an_order_still_invoiced_is_not_cancelled(self, client, session, issuer):
+        """Voiding a rectification by differences leaves the order: its original still counts."""
+        product = make_product(session)
+        invoice = issue_invoice(client, product)
+        difference = rectify(client, invoice, [kg_line(product, "12")]).json()
+        assert client.post(f"/api/invoices/{difference['id']}/void", json={"reason": "Error"}).status_code == 200
+        assert client.get(f"/api/orders/{invoice['order_id']}").json()["status"] != "Cancelado"
+
+    def test_7_only_the_documents_in_force_are_listed(self, client, session, issuer):
+        """The order lists the REAGP receipt, not the VDA receipt it covers nor rectified or difference documents."""
+        product = make_product(session)
+        document = issue_company_document(client, session, product, make_company(session, **BILLING))
+        receipt = convert(client, document).json()
+
+        def listed():
+            """Numbers of the documents the order lists."""
+            order = client.get(f"/api/orders/{receipt['order_id']}").json()
+            return [i["invoice_number"] for i in order["invoices"]]
+
+        assert listed() == [receipt["invoice_number"]]
+        difference = rectify(client, receipt, [kg_line(product, "12")]).json()  # collected on the receipt
+        assert listed() == [receipt["invoice_number"]]
+        replacing = rectify(client, difference, [kg_line(product, "12")], customer_tax_id="B11111111").json()
+        assert listed() == [replacing["invoice_number"]]
 
 
 class TestInvoicePayment:

@@ -50,10 +50,19 @@ def get_order(session: Session, order_id: uuid.UUID) -> m.Order:
 
 
 def to_out(session: Session, orders: list[m.Order]) -> list[s.OrderOut]:
-    """Build the API representation of some orders, with their invoices and payment state."""
+    """Build the API representation of some orders, with their current invoices and payment state.
+
+    Only the documents in force are listed: drafts and issued documents, not those converted into a
+    REAGP receipt, rectified, replaced or voided; nor rectifications by differences, which are
+    collected on their original.
+    """
+    hidden = [status for status in e.NOT_COUNTED_STATUSES if status != e.InvoiceStatus.DRAFT]
     invoices = session.scalars(
         select(m.Invoice)
-        .where(m.Invoice.order_id.in_([o.id for o in orders]))
+        .where(
+            m.Invoice.order_id.in_([o.id for o in orders]), m.Invoice.status.not_in(hidden),
+            m.Invoice.rectification_type.is_distinct_from(e.RectificationType.DIFFERENCES),
+        )
         .order_by(m.Invoice.created_at, m.Invoice.id)
     ).unique().all()
     paid = payments_svc.paid_invoice_ids(session, [i.id for i in invoices])

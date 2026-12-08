@@ -41,3 +41,10 @@ export function blankToNull<T extends Record<string, unknown>>(data: T): T {
 export function todayInput(): string {
   return nowLocalInput().slice(0, 10)
 }
+
+const EURO = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' })
+
+/** An amount in euros the Spanish way (1.234,50 €), from the decimal strings the API returns. */
+export function formatMoney(value: string | number): string {
+  return EURO.format(Number(value))
+}

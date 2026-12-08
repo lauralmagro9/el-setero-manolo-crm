@@ -1,17 +1,24 @@
-"""Business logic for the payment state of invoices (derived from their payments)."""
+"""Business logic for payments and for what is still to collect (derived from the view invoice_balance)."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ... import enums as e
 from ... import models as m
+from ... import schemas as s
+from ...config import settings
 from ..view_models import InvoiceBalance
 from . import deletion
+from .errors import ConflictError, InvalidReferenceError, NotFoundError
 
 # Value of invoice_balance.status for a fully paid invoice (see views.py)
 PAID_STATUS = "pagada"
+# Stored states of the documents that can be collected (the others were replaced or voided)
+COLLECTABLE = e.InvoiceStatus.ISSUED.value
 
 
 def paid_invoice_ids(session: Session, invoice_ids: list[uuid.UUID]) -> set[uuid.UUID]:
@@ -25,17 +32,122 @@ def paid_invoice_ids(session: Session, invoice_ids: list[uuid.UUID]) -> set[uuid
     ))
 
 
-def set_paid(session: Session, invoice_id: uuid.UUID, paid: bool) -> None:
+def get_balance(session: Session, invoice_id: uuid.UUID) -> InvoiceBalance:
+    """Return the total, paid and outstanding amounts of a document or raise NotFoundError."""
+    balance = session.get(InvoiceBalance, invoice_id)
+    if balance is None:
+        raise NotFoundError("Factura no encontrada")
+    return balance
+
+
+def due_date(company: m.Company | None, issue_date: date) -> date:
+    """When a document issued on `issue_date` has to be paid: the company's terms or the default ones."""
+    cfg = settings.invoicing.payments
+    if company is None:
+        days = cfg.individual_terms_days
+    else:
+        days = company.payment_terms_days if company.payment_terms_days is not None else cfg.default_terms_days
+    return issue_date + timedelta(days=days)
+
+
+def _collectable(session: Session, invoice_id: uuid.UUID) -> InvoiceBalance:
+    """The balance of a document that can receive payments (an issued one that still counts)."""
+    balance = get_balance(session, invoice_id)
+    if balance.stored_status != COLLECTABLE:
+        raise ConflictError("Este documento ya no se cobra: se anuló o lo sustituye otro")
+    if balance.rectification_type == e.RectificationType.DIFFERENCES.value:
+        raise ConflictError("Una rectificación por diferencias se cobra en el documento original que rectifica")
+    return balance
+
+
+def add_payment(session: Session, invoice_id: uuid.UUID, data: s.PaymentIn) -> m.Payment:
+    """Record a payment (possibly partial); it cannot exceed what is still outstanding."""
+    balance = _collectable(session, invoice_id)
+    if data.amount > balance.outstanding_amount:
+        raise InvalidReferenceError(f"El cobro supera lo pendiente ({balance.outstanding_amount} €)")
+    payment = m.Payment(
+        invoice_id=invoice_id, amount=data.amount, method=data.method, reference=data.reference,
+        paid_at=data.paid_at or datetime.now().replace(microsecond=0),
+    )
+    session.add(payment)
+    session.commit()
+    return payment
+
+
+def delete_payment(session: Session, invoice_id: uuid.UUID, payment_id: uuid.UUID) -> None:
+    """Remove one payment of a document (e.g. recorded by mistake)."""
+    payment = session.get(m.Payment, payment_id)
+    if payment is None or payment.invoice_id != invoice_id:
+        raise NotFoundError("Cobro no encontrado")
+    deletion.delete_record(session, m.Payment, payment_id)
+
+
+def set_paid(
+    session: Session, invoice_id: uuid.UUID, paid: bool,
+    method: e.PaymentMethod | None = None, paid_at: datetime | None = None,
+) -> None:
     """Mark an invoice as paid (a payment of what is outstanding) or pending (its payments are deleted)."""
     if paid:
-        outstanding = session.scalar(
-            select(InvoiceBalance.outstanding_amount).where(InvoiceBalance.invoice_id == invoice_id)
-        )
+        outstanding = _collectable(session, invoice_id).outstanding_amount
         if outstanding and outstanding > 0:
             session.add(m.Payment(
-                invoice_id=invoice_id, amount=outstanding, paid_at=datetime.now().replace(microsecond=0)
+                invoice_id=invoice_id, amount=outstanding, method=method,
+                paid_at=paid_at or datetime.now().replace(microsecond=0),
             ))
             session.commit()
         return
     for payment_id in session.scalars(select(m.Payment.id).where(m.Payment.invoice_id == invoice_id)).all():
         deletion.delete_record(session, m.Payment, payment_id)
+
+
+def _bucket_labels(limits: list[int]) -> list[str]:
+    """Labels of the lateness groups: not due yet, 1-30, 31-60... and more than the last limit."""
+    labels = ["Sin vencer"]
+    start = 1
+    for limit in limits:
+        labels.append(f"{start}-{limit} días")
+        start = limit + 1
+    labels.append(f"Más de {limits[-1]} días" if limits else "Vencido")
+    return labels
+
+
+def overdue_balances(session: Session, today: date) -> list[InvoiceBalance]:
+    """Issued documents past their due date with something still to collect."""
+    return list(session.scalars(
+        select(InvoiceBalance).where(
+            InvoiceBalance.stored_status == COLLECTABLE, InvoiceBalance.outstanding_amount > 0,
+            InvoiceBalance.due_date < today,
+        )
+    ))
+
+
+def receivables(session: Session, today: date | None = None) -> s.ReceivablesOut:
+    """What is still to collect, grouped by days overdue ([invoicing.payments] aging_buckets)."""
+    today = today or date.today()
+    limits = sorted(settings.invoicing.payments.aging_buckets)
+    labels = _bucket_labels(limits)
+    totals = [Decimal("0")] * len(labels)
+    counts = [0] * len(labels)
+    rows = session.scalars(
+        select(InvoiceBalance).where(
+            InvoiceBalance.stored_status == COLLECTABLE, InvoiceBalance.outstanding_amount > 0,
+        )
+    ).all()
+    items = []
+    for row in rows:
+        days = max(0, (today - row.due_date).days) if row.due_date else 0
+        index = 0 if days == 0 else next((i + 1 for i, limit in enumerate(limits) if days <= limit), len(labels) - 1)
+        totals[index] += row.outstanding_amount
+        counts[index] += 1
+        items.append(s.ReceivableOut(
+            id=row.invoice_id, invoice_number=row.invoice_number, customer_name=row.customer_name,
+            company_id=row.company_id, issue_date=row.issue_date, due_date=row.due_date,
+            days_overdue=days, outstanding=row.outstanding_amount,
+        ))
+    items.sort(key=lambda i: (-i.days_overdue, i.due_date or today))
+    return s.ReceivablesOut(
+        total=sum(totals, Decimal("0")), overdue_total=sum(totals[1:], Decimal("0")),
+        buckets=[s.AgingBucket(label=label, total=total, count=count)
+                 for label, total, count in zip(labels, totals, counts)],
+        invoices=items,
+    )

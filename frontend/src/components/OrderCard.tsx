@@ -66,7 +66,7 @@ export default function OrderCard({ order, showCompany = true, asRow = false }: 
   const invoices = order.invoices.length > 0 && (
     <div className="flex flex-wrap gap-2">
       {order.invoices.map((i) => (
-        <Link key={i.id} to="/crm/facturas">
+        <Link key={i.id} to={`/crm/facturas/${i.id}`}>
           <Badge tone={i.paid ? 'green' : 'yellow'}>{i.invoice_number} · {i.paid ? 'Pagada' : 'Pendiente de pago'}</Badge>
         </Link>
       ))}

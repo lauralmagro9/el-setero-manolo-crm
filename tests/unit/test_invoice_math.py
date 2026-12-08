@@ -2,7 +2,10 @@
 
 from decimal import Decimal
 
-from el_setero_manolo_app.utils import calculate_invoice_amounts, calculate_totals, format_money, format_quantity, format_sale_code, round_money, series_letters, strip_sale_code
+from el_setero_manolo_app.utils import (
+    base_prices_for_total, calculate_invoice_amounts, calculate_totals, final_amount, format_money, format_quantity,
+    format_sale_code, round_money, series_letters, strip_sale_code, total_factor,
+)
 
 
 class TestCalculateTotals:
@@ -54,6 +57,51 @@ class TestCalculateInvoiceAmounts:
         result = calculate_invoice_amounts(lines, Decimal("0.10"))
         assert (result.compensation_amount, result.withholding_amount) == (Decimal("0"), Decimal("0"))
         assert result.total == calculate_totals(lines, Decimal("0.10"))[3]
+
+
+REAGP = (Decimal("0"), Decimal("0.12"), Decimal("0.02"))  # VAT, compensation, withholding of a REAGP receipt
+
+
+def reagp_total(lines, prices):
+    """Total of a REAGP receipt with those (quantity, final price) lines at those base prices."""
+    return calculate_invoice_amounts([(q, p) for (q, _), p in zip(lines, prices)], *REAGP).total
+
+
+class TestBasePricesForTotal:
+    """Tests for base_prices_for_total (agreed final price -> base price of a REAGP receipt)."""
+
+    def test_0_factor_of_a_reagp_receipt(self):
+        """Per euro of base the customer pays 1.12 - 2 % of 1.12 = 1.0976."""
+        assert total_factor(*REAGP) == Decimal("1.0976")
+
+    def test_1_agreed_price_is_what_the_customer_pays(self):
+        """30 EUR/kg agreed: base 27.3324 EUR/kg and a receipt totalling exactly 30 x kilos."""
+        for quantity in ("1", "2.5", "37.8", "0.35", "12"):
+            lines = [(Decimal(quantity), Decimal("30"))]
+            prices = base_prices_for_total(lines, *REAGP)
+            assert reagp_total(lines, prices) == final_amount(lines), quantity
+        assert base_prices_for_total([(Decimal("1"), Decimal("30"))], *REAGP) == [Decimal("27.3324")]
+
+    def test_2_several_lines_total_together(self):
+        """With several lines the receipt totals the sum of what each line costs the customer."""
+        lines = [(Decimal("2.5"), Decimal("28.5")), (Decimal("37.8"), Decimal("30")), (Decimal("1"), Decimal("12"))]
+        assert reagp_total(lines, base_prices_for_total(lines, *REAGP)) == final_amount(lines)
+
+    def test_3_target_total_is_honoured(self):
+        """A given target (e.g. the total of the documents converted) is what the receipt totals."""
+        lines = [(Decimal("10"), Decimal("20"))]
+        prices = base_prices_for_total(lines, *REAGP, target_total=Decimal("200.00"))
+        assert reagp_total(lines, prices) == Decimal("200.00")
+
+    def test_4_unreachable_total_stays_below_by_a_cent(self):
+        """When no base gives the exact total, the receipt is at most a cent below it, never above."""
+        lines = [(Decimal("1.234"), Decimal("28.5"))]
+        gap = final_amount(lines) - reagp_total(lines, base_prices_for_total(lines, *REAGP))
+        assert gap in (Decimal("0"), Decimal("0.01"))
+
+    def test_5_free_line_stays_free(self):
+        """A price of 0 gives a base of 0."""
+        assert base_prices_for_total([(Decimal("3"), Decimal("0"))], *REAGP) == [Decimal("0")]
 
 
 class TestStripSaleCode:

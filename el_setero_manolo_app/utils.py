@@ -103,6 +103,75 @@ def calculate_invoice_amounts(
     return InvoiceAmounts(amounts, base, vat, compensation, withholding, gross + compensation - withholding)
 
 
+PRICE_STEP = Decimal("0.0001")  # unit prices are stored with 4 decimals
+
+
+def total_factor(vat_rate: Decimal, compensation_rate: Decimal, withholding_rate: Decimal) -> Decimal:
+    """What the customer pays per euro of base: 1 + VAT + compensation - withholding on (base + compensation)."""
+    vat, compensation, withholding = Decimal(vat_rate), Decimal(compensation_rate), Decimal(withholding_rate)
+    return 1 + vat + compensation - (1 + compensation) * withholding
+
+
+def final_amount(lines: Iterable[tuple[Decimal, Decimal]]) -> Decimal:
+    """What the customer pays for (quantity, final unit price) lines: each line rounded to cents, then summed."""
+    return sum((round_money(Decimal(q) * Decimal(p)) for q, p in lines), Decimal("0.00"))
+
+
+def base_prices_for_total(
+    lines: list[tuple[Decimal, Decimal]],
+    vat_rate: Decimal,
+    compensation_rate: Decimal,
+    withholding_rate: Decimal,
+    target_total: Decimal | None = None,
+    fixed: Iterable[tuple[Decimal, Decimal]] = (),
+) -> list[Decimal]:
+    """Return the base unit prices of (quantity, final unit price) lines so the document totals what was agreed.
+
+    The agreed price is what the customer pays once VAT, the REAGP compensation and the IRPF withholding
+    are applied, so each base price is the final one divided by `total_factor`. Rounding may then leave
+    the total a few cents away from `target_total` (default: `final_amount(lines)`); the line with the
+    largest amount absorbs the difference. `fixed` (quantity, base price) lines are part of the same
+    document and count towards its total, but their prices are kept. Some totals cannot be reached exactly (a cent of base can move
+    the total two cents): then the closest one is used, the lower on a tie, so the customer never pays more.
+    """
+    factor = total_factor(vat_rate, compensation_rate, withholding_rate)
+    target = final_amount(lines) if target_total is None else Decimal(target_total)
+    quantities = [Decimal(q) for q, _ in lines]
+    fixed = [(Decimal(q), Decimal(p)) for q, p in fixed]
+    prices = [(Decimal(p) / factor).quantize(PRICE_STEP, rounding=ROUND_HALF_UP) for _, p in lines]
+
+    def total(candidate: list[Decimal]) -> Decimal:
+        """Total of the document with those base prices."""
+        return calculate_invoice_amounts(
+            fixed + list(zip(quantities, candidate)), vat_rate, compensation_rate, withholding_rate
+        ).total
+
+    if not lines or total(prices) == target:
+        return prices
+    key = max(range(len(lines)), key=lambda i: quantities[i] * prices[i])
+    quantity = quantities[key]
+    current = round_money(quantity * prices[key])
+    best: tuple[tuple[Decimal, int], Decimal] | None = None
+    for cents in range(-10, 11):
+        amount = current + CENT * cents
+        if amount < 0:
+            continue
+        # The 4-decimal price whose line rounds to that amount, if there is one
+        guess = (amount / quantity).quantize(PRICE_STEP, rounding=ROUND_HALF_UP)
+        price = next((p for p in (guess, guess - PRICE_STEP, guess + PRICE_STEP)
+                      if p >= 0 and round_money(quantity * p) == amount), None)
+        if price is None:
+            continue
+        candidate = prices[:key] + [price] + prices[key + 1:]
+        gap = total(candidate) - target
+        rank = (abs(gap), 0 if gap <= 0 else 1)
+        if best is None or rank < best[0]:
+            best = (rank, price)
+    if best is not None:
+        prices[key] = best[1]
+    return prices
+
+
 def stored_invoice_amounts(invoice, default_vat_rate: Decimal) -> InvoiceAmounts:
     """Return the amounts of a stored invoice (models.Invoice) from the rates copied into it."""
     rate = Decimal(str(invoice.items[0].tax_rate)) if invoice.items else Decimal(default_vat_rate)

@@ -10,7 +10,7 @@ import OrderSection from '@/components/OrderSection'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Modal, Spinner } from '@/components/ui'
 import { deleteContact, useApiMutation, useCompany, useInteractions } from '@/lib/hooks'
 import type { Contact } from '@/lib/types'
-import { fullName } from '@/lib/utils'
+import { formatDateTime, fullName } from '@/lib/utils'
 
 type Dialog = null | 'company' | 'interaction' | { contact?: Contact }
 
@@ -60,6 +60,20 @@ export default function CompanyDetailPage() {
           </div>
         )}
         {company.description && <p className="whitespace-pre-wrap">{company.description}</p>}
+        {company.status_changes.length > 0 && (
+          <details className="rounded-lg border border-border p-3">
+            <summary className="cursor-pointer font-semibold">Historial de estado</summary>
+            <ul className="mt-2 flex flex-col gap-1">
+              {company.status_changes.map((c, i) => (
+                <li key={i} className="text-muted">
+                  {formatDateTime(c.changed_at)} · {c.field === 'supplier_status' ? 'Proveedor: ' : ''}
+                  {c.old_value ?? '—'} → <b className="text-foreground">{c.new_value ?? '—'}</b>
+                  {c.created_by && ` · ${c.created_by}`}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
       </Card>
 
       <section className="mb-6">

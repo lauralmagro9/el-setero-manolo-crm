@@ -19,8 +19,8 @@ from ...logging_config import setup_logging
 from ..services import errors
 from .auth import bind_actor
 from .routers import (
-    agents, alerts, articles, companies, contacts, dashboard, geocoding, interactions, invoices, order_drafts, orders, products,
-    voice_memos, voice_notes,
+    agents, alerts, articles, companies, contacts, dashboard, geocoding, interactions, invoices, order_drafts, orders, pipeline,
+    products, voice_memos, voice_notes,
 )
 
 logger = logging.getLogger(__name__)
@@ -68,7 +68,7 @@ def create_app(engine: Engine | None = None) -> FastAPI:
     api = APIRouter(prefix="/api", dependencies=[Depends(bind_actor)])
     for module in (
         companies, contacts, interactions, dashboard, invoices, products, voice_notes, geocoding, alerts, agents,
-        orders, order_drafts, voice_memos, articles,
+        orders, order_drafts, voice_memos, articles, pipeline,
     ):
         api.include_router(module.router)
     app.include_router(api)

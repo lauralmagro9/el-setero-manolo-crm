@@ -27,6 +27,7 @@ from sqlalchemy import (
     false,
     text,
 )
+from sqlalchemy import inspect
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, with_loader_criteria
 
 from . import enums as e
@@ -112,8 +113,14 @@ class Company(Base):
     customer_status: Mapped[e.CustomerStatus | None] = mapped_column(enum_column(e.CustomerStatus))
     supplier_status: Mapped[e.SupplierStatus | None] = mapped_column(enum_column(e.SupplierStatus))
     description: Mapped[str | None] = mapped_column(Text)
+    # Days the company has to pay a document (empty: [invoicing.payments] default_terms_days)
+    payment_terms_days: Mapped[int | None] = mapped_column(Integer)
+    preferred_payment_method: Mapped[e.PaymentMethod | None] = mapped_column(enum_column(e.PaymentMethod))
 
     contacts: Mapped[list["Contact"]] = relationship(back_populates="company")
+    status_changes: Mapped[list["StatusChange"]] = relationship(
+        back_populates="company", order_by="StatusChange.changed_at.desc()", viewonly=True
+    )
 
     @property
     def primary_contact(self) -> Optional["Contact"]:
@@ -129,6 +136,13 @@ class Contact(Base):
     """A person: someone working for a company or a private customer (no company)."""
 
     __tablename__ = "contact"
+    # The commercial status belongs to the company: only a private customer (no company) has its own
+    __table_args__ = (
+        CheckConstraint(
+            "company_id IS NULL OR (customer_status IS NULL AND supplier_status IS NULL)",
+            name="ck_contact_status_only_private",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = pk_column()
     company_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("company.id"), index=True)
@@ -138,16 +152,78 @@ class Contact(Base):
     phone: Mapped[str | None] = mapped_column(String(20), index=True)  # E.164; identifica en WhatsApp
     email: Mapped[str | None] = mapped_column(String(200))
     is_primary: Mapped[bool] = mapped_column(Boolean, default=False)
-    # With a company, both statuses mirror the company's ones (kept in step by the services)
+    # Only for private customers: a contact of a company shows the company's status (see `current_*`)
     customer_status: Mapped[e.CustomerStatus | None] = mapped_column(enum_column(e.CustomerStatus))
     supplier_status: Mapped[e.SupplierStatus | None] = mapped_column(enum_column(e.SupplierStatus))
+    # Fiscal data of a private customer, needed only if they ask for a full invoice
+    tax_id: Mapped[str | None] = mapped_column(String(30))
+    billing_address: Mapped[str | None] = mapped_column(String(300))
     summary: Mapped[str | None] = mapped_column(Text)
 
     company: Mapped[Optional["Company"]] = relationship(back_populates="contacts", lazy="joined")
+
+    @property
+    def current_customer_status(self) -> e.CustomerStatus | None:
+        """The customer status that applies: the company's one, or the contact's own for a private customer."""
+        return self.company.customer_status if self.company is not None else self.customer_status
+
+    @property
+    def current_supplier_status(self) -> e.SupplierStatus | None:
+        """The supplier status that applies: the company's one, or the contact's own for a private customer."""
+        return self.company.supplier_status if self.company is not None else self.supplier_status
     def __str__(self) -> str:
         """Readable name shown in the interface."""
         company = self.company.name if self.company else "Particular"
         return f"{self.first_name} {self.last_name or ''} ({company})".replace("  ", " ")
+
+
+# Status columns whose changes are recorded in status_change
+STATUS_FIELDS = ("customer_status", "supplier_status")
+
+
+class StatusChange(Base):
+    """One change of the commercial status of a company or of a private customer (for the funnel)."""
+
+    __tablename__ = "status_change"
+
+    id: Mapped[uuid.UUID] = pk_column()
+    company_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("company.id"), index=True)
+    contact_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("contact.id"), index=True)
+    field: Mapped[str] = mapped_column(String(40))  # one of STATUS_FIELDS
+    old_value: Mapped[str | None] = mapped_column(String(40))
+    new_value: Mapped[str | None] = mapped_column(String(40))
+    changed_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+
+    company: Mapped[Optional["Company"]] = relationship(back_populates="status_changes")
+    contact: Mapped[Optional["Contact"]] = relationship()
+
+    def __str__(self) -> str:
+        """Readable name shown in the interface."""
+        return f"{self.field}: {self.old_value} → {self.new_value}"
+
+
+def _status_value(value) -> str | None:
+    """A status as stored (the enum value), or None."""
+    return getattr(value, "value", value)
+
+
+@event.listens_for(Session, "before_flush")
+def _record_status_changes(session: Session, flush_context, instances) -> None:
+    """Record every change of a commercial status, whatever code makes it (API, agents, scripts)."""
+    for target in [*session.new, *session.dirty]:
+        if not isinstance(target, (Company, Contact)):
+            continue
+        state = inspect(target)
+        for field in STATUS_FIELDS:
+            history = state.attrs[field].history
+            if not history.has_changes():
+                continue
+            old = None if target in session.new or not history.deleted else _status_value(history.deleted[0])
+            new = _status_value(history.added[0]) if history.added else None
+            if old == new:
+                continue
+            owner = {"company": target} if isinstance(target, Company) else {"contact": target}
+            session.add(StatusChange(field=field, old_value=old, new_value=new, **owner))
 
 
 class Interaction(Base):
@@ -466,7 +542,17 @@ class Invoice(Base):
     """A billing document; it may come from an order or be issued by hand."""
 
     __tablename__ = "invoice"
-    __table_args__ = (UniqueConstraint("invoice_type", "series_key", "fiscal_year", "sequence_number"),)
+    __table_args__ = (
+        UniqueConstraint("invoice_type", "series_key", "fiscal_year", "sequence_number"),
+        # Only one counting document holds a traceability number: a voided receipt frees it (its document can be
+        # converted again) and a rectifying receipt may keep the one of the receipt it replaces
+        Index(
+            "uq_invoice_traceability_number", "traceability_number", unique=True,
+            postgresql_where=text(
+                "status NOT IN ('anulada', 'rectificada', 'convertido', 'sustituido') AND deleted_at IS NULL"
+            ),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = pk_column()
     order_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orders.id"), index=True)
@@ -479,7 +565,7 @@ class Invoice(Base):
     invoice_number: Mapped[str | None] = mapped_column(String(50), unique=True)
     series_key: Mapped[str] = mapped_column(String(20), default="")  # company series; "" = the general one
     # Number of the traceability document of a REAGP receipt, taken from the general VDA series
-    traceability_number: Mapped[str | None] = mapped_column(String(50), unique=True)
+    traceability_number: Mapped[str | None] = mapped_column(String(50))
     fiscal_year: Mapped[int | None] = mapped_column()
     sequence_number: Mapped[int | None] = mapped_column()
     issue_date: Mapped[date | None] = mapped_column(Date)  # fecha de expedición
@@ -508,15 +594,69 @@ class Invoice(Base):
     email_recipient: Mapped[str | None] = mapped_column(String(200))
     email_sent_at: Mapped[datetime | None] = mapped_column(DateTime)
     email_error: Mapped[str | None] = mapped_column(Text)
+    # An issued document is never deleted: it is voided, with the reason and the moment
+    void_reason: Mapped[str | None] = mapped_column(Text)
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # A rectifying document points at the one it replaces (which becomes "rectificada")
+    rectified_invoice_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("invoice.id"), index=True)
+    rectification_reason: Mapped[str | None] = mapped_column(Text)
+    # By substitution (the original stops counting) or by differences (both count); only on rectifying ones
+    rectification_type: Mapped[e.RectificationType | None] = mapped_column(enum_column(e.RectificationType))
+    # "No rectificar": the company's fiscal data (fingerprint) for which its change alert was dismissed
+    fiscal_alert_dismissed_key: Mapped[str | None] = mapped_column(String(64))
+    # A VDA receipt with the buyer's data points at the ticket to an individual it replaces ("sustituido")
+    replaces_invoice_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("invoice.id"), index=True)
     # The total is NOT stored: it is calculated from the lines (view invoice_balance).
 
     items: Mapped[list["InvoiceItem"]] = relationship(back_populates="invoice", order_by="InvoiceItem.position")
     order: Mapped[Optional["Order"]] = relationship(foreign_keys=[order_id], lazy="joined")
     company: Mapped[Optional["Company"]] = relationship(foreign_keys=[company_id], lazy="joined")
+    rectified_invoice: Mapped[Optional["Invoice"]] = relationship(
+        foreign_keys=[rectified_invoice_id], remote_side=[id], back_populates="rectifications"
+    )
+    rectifications: Mapped[list["Invoice"]] = relationship(
+        foreign_keys=[rectified_invoice_id], back_populates="rectified_invoice", viewonly=True
+    )
+    replaces: Mapped[Optional["Invoice"]] = relationship(
+        foreign_keys=[replaces_invoice_id], remote_side=[id], back_populates="replacements"
+    )
+    replacements: Mapped[list["Invoice"]] = relationship(
+        foreign_keys=[replaces_invoice_id], back_populates="replaces", viewonly=True
+    )
+    # Traceability documents covered by this REAGP receipt, and the receipts that cover this document
+    sources: Mapped[list["Invoice"]] = relationship(
+        secondary="invoice_source", primaryjoin="Invoice.id == InvoiceSource.receipt_id",
+        secondaryjoin="Invoice.id == InvoiceSource.source_id", viewonly=True, order_by="Invoice.invoice_number",
+    )
+    receipts: Mapped[list["Invoice"]] = relationship(
+        secondary="invoice_source", primaryjoin="Invoice.id == InvoiceSource.source_id",
+        secondaryjoin="Invoice.id == InvoiceSource.receipt_id", viewonly=True,
+    )
 
     def __str__(self) -> str:
         """Readable name shown in the interface."""
         return f"{self.invoice_number or 'Draft'} · {self.customer_name or self.order}"
+
+
+class InvoiceSource(Base):
+    """Link between a REAGP receipt and a traceability document (VDA receipt) that it covers.
+
+    One receipt can cover several documents of the same customer (e.g. a whole month).
+    """
+
+    __tablename__ = "invoice_source"
+    __table_args__ = (UniqueConstraint("receipt_id", "source_id"),)
+
+    id: Mapped[uuid.UUID] = pk_column()
+    receipt_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("invoice.id"), index=True)
+    source_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("invoice.id"), index=True)
+
+    receipt: Mapped[Invoice] = relationship(foreign_keys=[receipt_id])
+    source: Mapped[Invoice] = relationship(foreign_keys=[source_id])
+
+    def __str__(self) -> str:
+        """Readable name shown in the interface."""
+        return f"{self.source_id} → {self.receipt_id}"
 
 
 class InvoiceCounter(Base):
@@ -575,6 +715,9 @@ class Payment(Base):
     def __str__(self) -> str:
         """Readable name shown in the interface."""
         return f"{self.amount} · {self.paid_at:%Y-%m-%d}"
+
+
+Invoice.payments = relationship(Payment, foreign_keys=[Payment.invoice_id], order_by=Payment.paid_at, viewonly=True)
 
 
 # ----------------------------------------------------------------------- Agentes

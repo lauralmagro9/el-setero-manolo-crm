@@ -34,11 +34,25 @@ def billed_company(session, name="Frutería La Era", **overrides):
     return make_company(session, name, **data)
 
 
+# A document to a company is always a REAGP receipt; without traceability it uses no VDA number
+COMPANY_RECEIPT = {"reagp": True, "traceability": False}
+
+
 def payload(product, **overrides):
-    """Return a valid invoice request that creates a new company."""
-    data = {"invoice_type": "VDA", "new_company": NEW_COMPANY, "lines": [line(product)]}
+    """Return a valid request of a REAGP receipt (no traceability) that creates a new company."""
+    data = {"invoice_type": "VDA", "new_company": NEW_COMPANY, "lines": [line(product)], **COMPANY_RECEIPT}
     data.update(overrides)
     return data
+
+
+def company_request(company, product, **overrides):
+    """Return a valid request of a REAGP receipt (no traceability) to an existing company."""
+    return {"company_id": str(company.id), "lines": [line(product)], **COMPANY_RECEIPT, **overrides}
+
+
+def ticket_request(product, **overrides):
+    """Return a valid request of a VDA ticket to an individual."""
+    return {"invoice_type": "VDA", "buyer_type": "particular", "lines": [line(product)], **overrides}
 
 
 class TestCreateInvoice:
@@ -50,14 +64,14 @@ class TestCreateInvoice:
         response = client.post("/api/invoices", json=payload(product))
         assert response.status_code == 201
         body = response.json()
-        assert body["invoice_number"].startswith("VDA2") and body["invoice_number"].endswith("-0001")
+        assert body["invoice_number"] == "A-0001"
         assert body["status"] == "emitida"
         assert body["customer_name"] == "Pedro Pérez García"
         assert body["customer_tax_id"] == "12345678Z"
         assert body["customer_address"] == "Calle Mayor 1, Algeciras"
         assert body["created_by"] == "laura@example.com"
         totals = body["totals"]
-        assert (totals["taxable_base"], totals["vat_amount"], totals["total"]) == ("200.00", "0.00", "200.00")  # VDA has no VAT
+        assert (totals["taxable_base"], totals["vat_amount"], totals["total"]) == ("200.00", "0.00", "219.52")  # VDA has no VAT
         assert body["items"][0]["tax_rate"] in ("0", "0.0000")
         company = session.scalar(select(m.Company).where(m.Company.id == uuid.UUID(body["company_id"])))
         assert company.name == "Frutería La Era" and company.type == ["frutería"]
@@ -68,8 +82,7 @@ class TestCreateInvoice:
         """A fruit shop run by a self-employed person is invoiced under the owner's name."""
         company = billed_company(session, "Frutería La Era")
         product = make_product(session)
-        body = client.post("/api/invoices", json={
-            "company_id": str(company.id), "lines": [line(product)]}).json()
+        body = client.post("/api/invoices", json=company_request(company, product)).json()
         assert body["customer_name"] == "Juan Autónomo"
         assert body["customer_tax_id"] == "X1234567L"
         assert body["customer_address"] == "Calle Sol 5, Cádiz"
@@ -79,7 +92,7 @@ class TestCreateInvoice:
         """Editing the company afterwards does not change an issued invoice."""
         company = billed_company(session)
         product = make_product(session)
-        created = client.post("/api/invoices", json={"company_id": str(company.id), "lines": [line(product)]}).json()
+        created = client.post("/api/invoices", json=company_request(company, product)).json()
         client.patch(f"/api/companies/{company.id}", json={"billing_name": "Otro Dueño", "billing_address": "Otra calle"})
         invoice = client.get(f"/api/invoices/{created['id']}").json()
         assert invoice["customer_name"] == "Juan Autónomo"
@@ -89,7 +102,7 @@ class TestCreateInvoice:
         """The error names every missing billing field."""
         company = make_company(session, billing_name="Solo nombre")
         product = make_product(session)
-        response = client.post("/api/invoices", json={"company_id": str(company.id), "lines": [line(product)]})
+        response = client.post("/api/invoices", json=company_request(company, product))
         assert response.status_code == 422
         assert "dirección fiscal" in response.json()["detail"] and "NIF/CIF" in response.json()["detail"]
 
@@ -118,17 +131,15 @@ class TestCreateInvoice:
         company = billed_company(session)
         product = make_product(session)
         numbers = [
-            client.post("/api/invoices", json={"company_id": str(company.id), "lines": [line(product)]}).json()["invoice_number"]
+            client.post("/api/invoices", json=company_request(company, product)).json()["invoice_number"]
             for _ in range(3)
         ]
         assert [n[-4:] for n in numbers] == ["0001", "0002", "0003"]
 
     def test_7_sequence_restarts_each_year(self, client, session, issuer):
-        """A new year starts again at 0001 inside the same series."""
-        company = billed_company(session)
+        """A new year starts again at 0001 inside the general series."""
         product = make_product(session)
-        send = lambda day: client.post("/api/invoices", json={
-            "company_id": str(company.id), "issue_date": day, "lines": [line(product)]}).json()
+        send = lambda day: client.post("/api/invoices", json=ticket_request(product, issue_date=day)).json()
         assert send("2026-12-31")["invoice_number"] == "VDA2026-0001"
         assert send("2027-01-01")["invoice_number"] == "VDA2027-0001"
 
@@ -136,11 +147,10 @@ class TestCreateInvoice:
         """Issue and operation dates are today unless given."""
         company = billed_company(session)
         product = make_product(session)
-        default = client.post("/api/invoices", json={"company_id": str(company.id), "lines": [line(product)]}).json()
+        default = client.post("/api/invoices", json=company_request(company, product)).json()
         assert default["issue_date"] == default["operation_date"] == date.today().isoformat()
-        explicit = client.post("/api/invoices", json={
-            "company_id": str(company.id), "issue_date": "2026-11-10", "operation_date": "2026-11-05",
-            "lines": [line(product)]}).json()
+        explicit = client.post("/api/invoices", json=company_request(
+            company, product, issue_date="2026-11-10", operation_date="2026-11-05")).json()
         assert explicit["issue_date"] == "2026-11-10" and explicit["operation_date"] == "2026-11-05"
 
     def test_9_product_is_mandatory_and_must_exist(self, client, session, issuer):
@@ -148,10 +158,10 @@ class TestCreateInvoice:
         company = billed_company(session)
         product = make_product(session, "Boletus edulis")
         no_product = {k: v for k, v in line(product).items() if k != "product_id"}
-        assert client.post("/api/invoices", json={"company_id": str(company.id), "lines": [no_product]}).status_code == 422
+        assert client.post("/api/invoices", json=company_request(company, product, lines=[no_product])).status_code == 422
         unknown = line(product, product_id=str(uuid.uuid4()))
-        assert client.post("/api/invoices", json={"company_id": str(company.id), "lines": [unknown]}).status_code == 422
-        ok = client.post("/api/invoices", json={"company_id": str(company.id), "lines": [line(product)]}).json()
+        assert client.post("/api/invoices", json=company_request(company, product, lines=[unknown])).status_code == 422
+        ok = client.post("/api/invoices", json=company_request(company, product)).json()
         assert ok["items"][0]["product_name"] == "Boletus edulis"
 
     def test_10_disabled_type_is_rejected(self, client, session, issuer):
@@ -198,12 +208,13 @@ class TestCreateInvoice:
     def test_16_preview_matches_the_saved_totals(self, client, session, issuer):
         """The preview endpoint (quantity and price only) returns the amounts that will be saved."""
         product = make_product(session)
-        preview = client.post("/api/invoices/preview", json={"invoice_type": "VDA", "lines": [{"quantity": "10", "unit_price": "20"}]}).json()
+        preview = client.post("/api/invoices/preview", json={
+            "invoice_type": "VDA", "reagp": True, "lines": [{"quantity": "10", "unit_price": "20"}]}).json()
         saved = client.post("/api/invoices", json=payload(product)).json()["totals"]
         assert preview == saved
         assert preview["line_amounts"] == ["200.00"]
 
-    def test_18_preview_uses_the_vat_of_the_series(self, client):
+    def test_17_preview_uses_the_vat_of_the_series(self, client):
         """Without a series the default VAT applies; a series with VAT 0 (VDA) adds none."""
         lines = [{"quantity": "10", "unit_price": "20"}]
         default = client.post("/api/invoices/preview", json={"lines": lines}).json()
@@ -211,7 +222,7 @@ class TestCreateInvoice:
         assert (default["vat_amount"], default["total"]) == ("20.00", "220.00")
         assert (vda["vat_amount"], vda["total"]) == ("0.00", "200.00")
 
-    def test_17_new_company_is_a_customer_by_default(self, client, session, issuer):
+    def test_18_new_company_is_a_customer_by_default(self, client, session, issuer):
         """Role and customer status are not sent from the invoice form: the company is created as a customer."""
         product = make_product(session)
         body = client.post("/api/invoices", json=payload(product)).json()
@@ -219,7 +230,7 @@ class TestCreateInvoice:
         assert company.roles == ["Cliente"]
         assert company.customer_status == "Cliente"
 
-    def test_18_billing_address_defaults_to_the_address(self, client, session, issuer):
+    def test_19_billing_address_defaults_to_the_address(self, client, session, issuer):
         """Without a billing address the normal address is printed; a different one is kept as given."""
         product = make_product(session)
         company = {k: v for k, v in NEW_COMPANY.items() if k != "billing_address"}
@@ -249,14 +260,12 @@ class TestReagpReceipt:
             "2000.00", "240.00", "44.80", "2195.20")
         assert totals["vat_amount"] == "0.00"
 
-    def test_1_company_without_reagp_gets_the_plain_receipt(self, client, session, issuer):
-        """A VDA receipt to a company adds and withholds nothing."""
+    def test_1_plain_vda_receipt_is_always_a_ticket(self, client, session, issuer):
+        """A plain VDA receipt to a company is refused: it is issued as a ticket and gets the data with REAGP."""
         product = make_product(session)
-        body = client.post("/api/invoices", json=payload(product)).json()
-        assert body["buyer_type"] == "empresa"
-        totals = body["totals"]
-        assert float(totals["compensation_amount"]) == 0 and float(totals["withholding_amount"]) == 0
-        assert totals["total"] == "200.00"
+        response = client.post("/api/invoices", json=payload(product, reagp=False))
+        assert response.status_code == 422
+        assert "particular" in response.text
 
     def test_2_preview_matches_the_saved_reagp_totals(self, client, session, issuer):
         """The preview with reagp returns what is saved."""
@@ -304,17 +313,18 @@ class TestReagpReceipt:
         year = date.today().year
 
         def issue(company, **extra):
-            data = {"company_id": str(company.id), "lines": [line(product)], **REAGP, **extra}
+            data = {"company_id": str(company.id), "lines": [line(product)], **REAGP, **extra}  # with traceability
             return client.post("/api/invoices", json=data).json()["invoice_number"]
 
         assert [issue(first), issue(second), issue(first)] == [
             "A-0001", "B-0001", "A-0002"]
-        assert issue(first, reagp=False) == f"VDA{year}-0004"  # after 3 traceability documents
+        ticket = client.post("/api/invoices", json=ticket_request(product)).json()
+        assert ticket["invoice_number"] == f"VDA{year}-0004"  # after 3 traceability documents
 
     def test_7_weight_unit_is_required(self, client, session, issuer):
         """A company receipt with a line not in kg is rejected."""
         product = make_product(session)
-        boxes = client.post("/api/invoices", json=payload(product, **REAGP, lines=[line(product, unit="caja")]))
+        boxes = client.post("/api/invoices", json=payload(product, traceability=True, lines=[line(product, unit="caja")]))
         assert boxes.status_code == 422
 
     def test_8_traceability_download_and_email_only_for_companies(
@@ -322,11 +332,11 @@ class TestReagpReceipt:
     ):
         """A company receipt has a traceability PDF, emailed with it; an individual one has none."""
         product = make_product(session)
-        company = client.post("/api/invoices", json=payload(product, **REAGP)).json()
+        company = client.post("/api/invoices", json=payload(product, traceability=True)).json()
         assert len(sent_emails[0]["attachments"]) == 2
         response = client.get(f"/api/invoices/{company['id']}/traceability")
         assert response.status_code == 200 and response.content.startswith(b"%PDF")
-        other = client.post("/api/invoices", json={"company_id": company["company_id"], "lines": [line(product)]}).json()
+        other = client.post("/api/invoices", json=ticket_request(product)).json()
         assert len(sent_emails[1]["attachments"]) == 1
         assert client.get(f"/api/invoices/{other['id']}/traceability").status_code == 404
 
@@ -335,10 +345,9 @@ class TestReagpReceipt:
         """A company receipt's traceability takes number 0001 of the VDA series, so the next individual one is 0002."""
         product = make_product(session)
         year = date.today().year
-        company = client.post("/api/invoices", json=payload(product, **REAGP)).json()
+        company = client.post("/api/invoices", json=payload(product, traceability=True)).json()
         assert company["traceability_number"] == f"VDA{year}-0001"
-        data = {"company_id": company["company_id"], "lines": [line(product)]}
-        individual = client.post("/api/invoices", json=data).json()
+        individual = client.post("/api/invoices", json=ticket_request(product)).json()
         assert individual["invoice_number"] == f"VDA{year}-0002"
         assert individual["traceability_number"] is None
 
@@ -350,7 +359,7 @@ class TestReagpReceipt:
         monkeypatch.setitem(settings.issuer.as_dict(), "home_address", "")
         product = make_product(session)
         assert client.post("/api/invoices", json=payload(product, **REAGP)).status_code == 503
-        assert client.post("/api/invoices", json=payload(product)).status_code == 201
+        assert client.post("/api/invoices", json=ticket_request(product)).status_code == 201
 
 
     def test_11_company_series_does_not_restart_each_year(self, client, session, issuer):
@@ -372,7 +381,7 @@ class TestReagpReceipt:
         assert body["invoice_number"] == "A-0001" and body["traceability_number"] is None
         assert len(sent_emails[0]["attachments"]) == 1
         assert client.get(f"/api/invoices/{body['id']}/traceability").status_code == 404
-        individual = client.post("/api/invoices", json={"company_id": body["company_id"], "lines": [line(product)]}).json()
+        individual = client.post("/api/invoices", json=ticket_request(product)).json()
         assert individual["invoice_number"] == f"VDA{year}-0001"
 
 
@@ -395,6 +404,31 @@ class TestReagpReceipt:
         reagp = client.post("/api/invoices", json={"buyer_type": "particular", "reagp": True, "lines": [line(product)]})
         assert (with_company.status_code, reagp.status_code) == (422, 422)
 
+    def test_15_final_price_is_what_the_customer_pays(self, client, session, issuer):
+        """With a final price of 30 EUR/kg the receipt totals 30 x kilos and its order keeps the 30 agreed."""
+        product = make_product(session)
+        response = client.post("/api/invoices", json=payload(
+            product, **REAGP, lines=[line(product, quantity="2.5", unit_price=None, final_unit_price="30")],
+        ))
+        assert response.status_code == 201, response.text
+        body = response.json()
+        assert body["items"][0]["unit_price"] == "27.3324"
+        assert body["totals"]["total"] == "75.00"
+        order = client.get(f"/api/orders/{body['order_id']}").json()
+        assert float(order["items"][0]["agreed_unit_price_after_tax"]) == 30
+
+    def test_16_preview_with_final_price(self, client, session, issuer):
+        """The preview works the base out of the final price too."""
+        totals = client.post("/api/invoices/preview", json={
+            "invoice_type": "VDA", "reagp": True, "lines": [{"quantity": "1", "final_unit_price": "30"}]}).json()
+        assert (totals["taxable_base"], totals["total"]) == ("27.33", "30.00")
+
+    def test_17_line_needs_a_price(self, client, session, issuer):
+        """A line without base nor final price is refused."""
+        product = make_product(session)
+        response = client.post("/api/invoices", json=payload(product, lines=[line(product, unit_price=None)]))
+        assert response.status_code == 422
+
 
 class TestInvoiceEmail:
     """Tests for the emailing of invoices."""
@@ -403,7 +437,7 @@ class TestInvoiceEmail:
         """Issue an invoice for a company with billing data and return the response body."""
         company = billed_company(session)
         product = make_product(session)
-        return client.post("/api/invoices", json={"company_id": str(company.id), "lines": [line(product)]}).json()
+        return client.post("/api/invoices", json=company_request(company, product)).json()
 
     def test_0_email_disabled_leaves_pending(self, client, session, issuer, sent_emails):
         """With email.enabled = false the invoice is saved as pending and nothing is sent."""
@@ -462,7 +496,7 @@ class TestReadInvoices:
         a = billed_company(session, "A", billing_name="Pedro Pérez")
         b = billed_company(session, "B", billing_name="María López", tax_id="Y7654321M")
         for company in (a, b):
-            client.post("/api/invoices", json={"company_id": str(company.id), "lines": [line(product)]})
+            client.post("/api/invoices", json=company_request(company, product))
         assert client.get("/api/invoices").json()["total"] == 2
         assert client.get("/api/invoices", params={"search": "lópez"}).json()["total"] == 1
         assert client.get("/api/invoices", params={"email_status": "failed"}).json()["total"] == 0
@@ -471,7 +505,7 @@ class TestReadInvoices:
         """The PDF endpoint returns the file named after the invoice number."""
         company = billed_company(session)
         product = make_product(session)
-        body = client.post("/api/invoices", json={"company_id": str(company.id), "lines": [line(product)]}).json()
+        body = client.post("/api/invoices", json=company_request(company, product)).json()
         response = client.get(f"/api/invoices/{body['id']}/pdf")
         assert response.status_code == 200
         assert response.headers["content-type"] == "application/pdf"
@@ -497,8 +531,7 @@ class TestInvoiceFromOrder:
         """The invoice links to the order, which gets the agreed price and no copy is created."""
         product, company = make_product(session), billed_company(session)
         order = make_order(session, company, product)
-        response = client.post("/api/invoices", json=payload(
-            product, new_company=None, company_id=str(company.id), order_id=str(order.id)))
+        response = client.post("/api/invoices", json=ticket_request(product, order_id=str(order.id)))
         assert response.status_code == 201, response.text
         orders = client.get("/api/orders").json()["items"]
         assert [o["id"] for o in orders] == [str(order.id)]
@@ -509,27 +542,29 @@ class TestInvoiceFromOrder:
         """A second invoice for the same order is refused."""
         product, company = make_product(session), billed_company(session)
         order = make_order(session, company, product)
-        data = payload(product, new_company=None, company_id=str(company.id), order_id=str(order.id))
+        data = ticket_request(product, order_id=str(order.id))
         assert client.post("/api/invoices", json=data).status_code == 201
         assert client.post("/api/invoices", json=data).status_code == 409
 
     def test_2_other_customer_is_refused(self, client, session, issuer):
-        """The order of one company cannot be invoiced to another or to an individual."""
+        """The order of one company cannot be invoiced to another; a ticket to an individual is allowed."""
         product, company = make_product(session), billed_company(session)
         order = make_order(session, company, product)
         other = payload(product, order_id=str(order.id))
         assert client.post("/api/invoices", json=other).status_code in (400, 422)
-        individual = payload(product, new_company=None, buyer_type="particular", order_id=str(order.id))
-        assert client.post("/api/invoices", json=individual).status_code in (400, 422)
+        ticket = client.post("/api/invoices", json=ticket_request(product, order_id=str(order.id)))
+        assert ticket.status_code == 201, ticket.text
+        assert ticket.json()["company_id"] is None
 
-    def test_3_deleting_the_invoice_keeps_the_order(self, client, session, issuer):
-        """An order that existed before the invoice survives its deletion."""
+    def test_3_voiding_the_invoice_cancels_the_order(self, client, session, issuer):
+        """An order that existed before the invoice is kept but cancelled with its voiding."""
         product, company = make_product(session), billed_company(session)
         order = make_order(session, company, product)
-        invoice = client.post("/api/invoices", json=payload(
-            product, new_company=None, company_id=str(company.id), order_id=str(order.id))).json()
-        assert client.delete(f"/api/invoices/{invoice['id']}").status_code == 204
-        assert [o["id"] for o in client.get("/api/orders").json()["items"]] == [str(order.id)]
+        invoice = client.post("/api/invoices", json=ticket_request(product, order_id=str(order.id))).json()
+        assert client.post(f"/api/invoices/{invoice['id']}/void", json={"reason": "Error"}).status_code == 200
+        orders = client.get("/api/orders").json()["items"]
+        assert [o["id"] for o in orders] == [str(order.id)]
+        assert orders[0]["status"] == "Cancelado"
 
     def test_4_agreed_price_is_binding(self, client, session, issuer):
         """A line of an order with an agreed price cannot be invoiced at another price."""
@@ -538,8 +573,7 @@ class TestInvoiceFromOrder:
         item = order.items[0]
         item.agreed_unit_price_after_tax = 15
         session.commit()
-        data = payload(product, new_company=None, company_id=str(company.id), order_id=str(order.id),
-                       lines=[line(product, order_item_id=str(item.id))])
+        data = ticket_request(product, order_id=str(order.id), lines=[line(product, order_item_id=str(item.id))])
         assert client.post("/api/invoices", json=data).status_code in (400, 422)
         data["lines"] = [line(product, order_item_id=str(item.id), unit_price="15")]
         assert client.post("/api/invoices", json=data).status_code == 201
@@ -551,7 +585,7 @@ class TestInvoiceFromOrder:
         order.items.append(m.OrderItem(product_id=product.id, quantity=2, unit="kg"))
         session.commit()
         first, second = (str(i.id) for i in order.items)
-        data = payload(product, new_company=None, company_id=str(company.id), order_id=str(order.id), lines=[
+        data = ticket_request(product, order_id=str(order.id), lines=[
             line(product, order_item_id=second, unit_price="12"), line(product, order_item_id=first, unit_price="18")])
         assert client.post("/api/invoices", json=data).status_code == 201
         items = client.get("/api/orders").json()["items"][0]["items"]
@@ -567,6 +601,30 @@ class TestInvoiceFromOrder:
             response = client.patch(f"/api/orders/{order.id}", json={"items": [item]})
             assert response.status_code == 200, response.text
             assert float(response.json()["items"][0]["agreed_unit_price_after_tax"]) == 9.5
+
+    def test_7_agreed_price_is_the_final_price_of_a_reagp_receipt(self, client, session, issuer):
+        """An order agreed at 30 EUR/kg gives a REAGP receipt the customer pays 30 x kilos for."""
+        product, company = make_product(session), billed_company(session)
+        order = make_order(session, company, product)
+        item = order.items[0]
+        item.agreed_unit_price_after_tax = 30
+        session.commit()
+        data = payload(product, **REAGP, new_company=None, company_id=str(company.id), order_id=str(order.id),
+                       lines=[line(product, order_item_id=str(item.id), unit_price=None, final_unit_price="30")])
+        response = client.post("/api/invoices", json=data)
+        assert response.status_code == 201, response.text
+        assert response.json()["totals"]["total"] == "300.00"
+
+    def test_8_reagp_base_price_must_match_the_agreed_final_price(self, client, session, issuer):
+        """Sending the agreed 30 as the base of a REAGP receipt would charge more: it is refused."""
+        product, company = make_product(session), billed_company(session)
+        order = make_order(session, company, product)
+        item = order.items[0]
+        item.agreed_unit_price_after_tax = 30
+        session.commit()
+        data = payload(product, **REAGP, new_company=None, company_id=str(company.id), order_id=str(order.id),
+                       lines=[line(product, order_item_id=str(item.id), unit_price="30")])
+        assert client.post("/api/invoices", json=data).status_code in (400, 422)
 
 
 class TestEmailStatus:

@@ -23,12 +23,16 @@ def everything(session, model):
     return session.scalars(select(model).execution_options(include_deleted=True)).unique().all()
 
 
-def issue_invoice(client, session, tax_id="X1"):
-    """Issue an invoice for a new company with billing data; return the invoice body."""
-    company = make_company(session, "Cliente", tax_id=tax_id, billing_name="Juan", billing_address="Calle 1, Cádiz")
+def issue_invoice(client, session, tax_id="X1", company=None):
+    """Issue a REAGP receipt (no traceability) for `company` or a new one with billing data; return the invoice body."""
+    company = company or make_company(
+        session, "Cliente", tax_id=tax_id, billing_name="Juan", billing_address="Calle 1, Cádiz",
+    )
     product = make_product(session, f"Producto {tax_id}")
     line = {"product_id": str(product.id), "description": "x", "unit": "kg", "quantity": "1", "unit_price": "10"}
-    return client.post("/api/invoices", json={"company_id": str(company.id), "lines": [line]}).json(), company
+    return client.post("/api/invoices", json={
+        "company_id": str(company.id), "reagp": True, "traceability": False, "lines": [line],
+    }).json(), company
 
 
 class TestAuditColumns:
@@ -175,17 +179,21 @@ class TestSoftDeleteOtherRecords:
         assert response.status_code == 409 and "lotes" in response.json()["detail"]
         assert len(client.get("/api/products").json()) == 1
 
-    def test_4_deleted_invoice_is_hidden_and_its_number_is_not_reused(self, client, session, issuer):
-        """The invoice and its lines disappear; the next invoice gets the next number."""
-        invoice, _ = issue_invoice(client, session, "A1")
+    def test_4_issued_invoice_cannot_be_deleted_and_a_draft_can(self, client, session, issuer):
+        """An issued document is voided, never deleted; a draft disappears with its lines."""
+        invoice, company = issue_invoice(client, session, "A1")
+        response = client.delete(f"/api/invoices/{invoice['id']}")
+        assert response.status_code == 409 and "anúlalo" in response.json()["detail"]
+        draft = session.get(m.Invoice, uuid.UUID(invoice["id"]))
+        draft.status = "borrador"
+        session.commit()
         assert client.delete(f"/api/invoices/{invoice['id']}").status_code == 204
         assert client.get(f"/api/invoices/{invoice['id']}").status_code == 404
-        assert client.get(f"/api/invoices/{invoice['id']}/pdf").status_code == 404
         assert client.get("/api/invoices").json()["total"] == 0
         assert session.execute(text("SELECT count(*) FROM invoice_balance")).scalar() == 0
         assert all(i.deleted_at for i in everything(session, m.InvoiceItem))
-        second, _ = issue_invoice(client, session, "A2")
-        assert second["invoice_number"].endswith("-0002")
+        second, _ = issue_invoice(client, session, "A2", company)
+        assert second["invoice_number"] == "A-0002"  # the deleted draft's number is never reused
 
 
 class TestSoftDeleteAnyTable:

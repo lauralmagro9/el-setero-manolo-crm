@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 
 from el_setero_manolo_app.crm.services.dashboard import get_sales_summary
 
-from tests.utils.factories import make_company, make_interaction, make_lot, make_order, make_product
+from tests.utils.factories import make_company, make_contact, make_interaction, make_lot, make_order, make_product
 from tests.utils.invoice_api import issue_invoice
 
 
@@ -32,10 +32,11 @@ class TestDashboard:
         assert all(row["count"] == 0 for row in body["customers_by_status"])
 
     def test_1_customers_by_status(self, client, session):
-        """Companies are counted by customer status."""
+        """Companies and private customers are counted by customer status (a company's contacts are not)."""
         make_company(session, "A", customer_status="Interesado")
-        make_company(session, "B", customer_status="Interesado")
-        make_company(session, "C", customer_status="Cliente")
+        b = make_company(session, "B", customer_status="Cliente")
+        make_contact(session, b)
+        client.post("/api/contacts", json={"first_name": "Lola", "customer_status": "Interesado"})
         counts = {r["customer_status"]: r["count"] for r in client.get("/api/dashboard").json()["customers_by_status"]}
         assert counts["Interesado"] == 2
         assert counts["Cliente"] == 1
@@ -69,23 +70,23 @@ class TestDashboard:
 class TestSalesSummary:
     """Tests for the sales overview (get_sales_summary and /api/dashboard/sales)."""
 
-    def test_0_week_and_month_add_delivered_orders(self, session):
-        """Only delivered orders dated inside each period add up."""
-        company, product = make_company(session), make_product(session)
-        add_order(session, company, product, date(2026, 11, 16))
-        add_order(session, company, product, date(2026, 11, 3))
-        add_order(session, company, product, date(2026, 10, 31))
-        add_order(session, company, product, date(2026, 11, 17), status="Cancelado")
+    def test_0_week_and_month_add_the_documents(self, client, session, issuer):
+        """Only documents that count, dated inside each period, add up (base + REAGP compensation)."""
+        product = make_product(session)
+        for day in (date(2026, 11, 16), date(2026, 11, 3), date(2026, 10, 31)):
+            issue_invoice(client, product, operation_date=day.isoformat())
+        voided = issue_invoice(client, product, operation_date="2026-11-17")
+        client.post(f"/api/invoices/{voided['id']}/void", json={"reason": "Error"})
         summary = get_sales_summary(session, today=TODAY)
-        assert (summary.week.start, summary.week.total, summary.week.orders) == (date(2026, 11, 16), 50, 1)
-        assert (summary.month.start, summary.month.total, summary.month.orders) == (date(2026, 11, 1), 100, 2)
+        assert (summary.week.start, summary.week.total, summary.week.documents) == (date(2026, 11, 16), 200, 1)
+        assert (summary.month.start, summary.month.total, summary.month.documents) == (date(2026, 11, 1), 400, 2)
 
-    def test_1_unpriced_line_is_reported(self, session):
-        """An order without agreed price adds nothing and is counted as incomplete."""
+    def test_1_delivered_orders_without_document_are_reported(self, session):
+        """A delivered order without document adds nothing to the sales and is counted apart."""
         company, product = make_company(session), make_product(session)
-        add_order(session, company, product, TODAY, price=None)
+        add_order(session, company, product, TODAY)
         week = get_sales_summary(session, today=TODAY).week
-        assert (week.total, week.orders, week.orders_missing_price) == (0, 1, 1)
+        assert (week.total, week.documents, week.undocumented_orders) == (0, 0, 1)
 
     def test_2_undelivered_orders(self, session):
         """Orders neither delivered nor cancelled are waiting to be delivered."""

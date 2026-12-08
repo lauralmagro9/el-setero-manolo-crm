@@ -51,6 +51,8 @@ export interface Company {
   customer_status: CustomerStatus | null
   supplier_status: SupplierStatus | null
   description: string | null
+  payment_terms_days: number | null // empty: the default terms
+  preferred_payment_method: PaymentMethod | null
   primary_contact: PrimaryContact | null
 }
 
@@ -63,13 +65,34 @@ export interface Contact {
   phone: string | null
   email: string | null
   is_primary: boolean
+  // With a company: the company's status (read-only here); without: the private customer's own
   customer_status: CustomerStatus | null
   supplier_status: SupplierStatus | null
+  tax_id: string | null // private customer only
+  billing_address: string | null // private customer only
   summary: string | null
   company: CompanyRef | null
 }
 
-export interface CompanyDetail extends Company { contacts: Contact[] }
+export interface StatusChange {
+  field: 'customer_status' | 'supplier_status'
+  old_value: string | null
+  new_value: string | null
+  changed_at: string
+  created_by: string | null
+}
+
+export interface CompanyDetail extends Company { contacts: Contact[]; status_changes: StatusChange[] }
+
+/** A company or a private customer in the pipeline. */
+export interface PipelineCard {
+  kind: 'empresa' | 'particular'
+  id: string
+  name: string
+  city: string | null
+  phone: string | null
+  customer_status: CustomerStatus
+}
 
 export interface Interaction {
   id: string
@@ -179,6 +202,12 @@ export interface InvoiceLine {
   tax_rate: string
 }
 
+/** A line as it stands once the rectifications by differences are applied (not stored as such). */
+export type CurrentLine = Omit<InvoiceLine, 'id'>
+
+/** By substitution the rectifying document replaces the original; by differences it only holds the adjustment. */
+export type RectificationType = 'sustitucion' | 'diferencias'
+
 export interface Invoice {
   id: string
   order_id: string | null
@@ -189,7 +218,7 @@ export interface Invoice {
   invoice_type: InvoiceType
   issue_date: string | null
   operation_date: string | null
-  status: string
+  status: InvoiceStatus
   company_id: string | null
   customer_name: string | null
   customer_tax_id: string | null
@@ -205,6 +234,142 @@ export interface Invoice {
   created_by: string | null
   items: InvoiceLine[]
   totals: InvoiceTotals | null
+  due_date: string | null
+  void_reason: string | null
+  voided_at: string | null
+  rectification_reason: string | null
+  rectification_type: RectificationType | null // only on rectifying documents
+  rectified_invoice: InvoiceRef | null // the document this one rectifies
+  rectified_by: InvoiceRef | null // the document that replaces this one (by substitution)
+  differences: InvoiceRef[] // issued rectifications by differences of this document
+  current_items: CurrentLine[] | null // its lines with those differences applied, when it has any
+  due_amount: string // what is collected on it: its total plus its rectifications by differences
+  replaced_documents: InvoiceRef[] // a rectification by substitution: its original and its differences
+  collected_on: InvoiceRef | null // a rectification by differences: the original it is collected on
+  current_total: string | null // what the sale amounts to with every rectification by differences
+  chain_end: InvoiceRef | null // the later rectification by differences to rectify or void instead
+  sources: InvoiceRef[] // traceability documents covered by this REAGP receipt
+  converted_into: InvoiceRef | null // the REAGP receipt that covers this document
+  convertible: boolean // a traceability document that can still become a REAGP receipt
+  replaces: InvoiceRef | null // the ticket to an individual this VDA receipt replaces
+  replaced_by: InvoiceRef | null // the VDA receipt with the buyer's data that replaces this ticket
+  suggested_company: CompanyRef | null // tickets: the company of its contact, for the REAGP receipt
+  fiscal_data_changed: boolean // the company's fiscal data is no longer the one on the document
+  current_fiscal_data: FiscalData | null // the company's fiscal data today
+  history: InvoiceHistoryEntry[] // the story of the sale, newest first (only when reading one document)
+  paid_amount: string
+  outstanding_amount: string
+  balance_status: string | null // also "pagada" and "vencida"
+  payments: Payment[]
+}
+
+export const PAYMENT_METHODS = ['transferencia', 'efectivo', 'tarjeta', 'bizum', 'otro'] as const
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number]
+
+export interface Payment {
+  id: string
+  amount: string
+  paid_at: string
+  method: PaymentMethod | null
+  reference: string | null
+}
+
+export interface PaymentPayload {
+  amount: string
+  paid_at?: string | null
+  method?: PaymentMethod | null
+  reference?: string | null
+}
+
+export interface Receivable {
+  id: string
+  invoice_number: string | null
+  customer_name: string | null
+  company_id: string | null
+  issue_date: string | null
+  due_date: string | null
+  days_overdue: number // 0 when not due yet
+  outstanding: string
+}
+
+export interface Receivables {
+  total: string
+  overdue_total: string
+  buckets: { label: string; total: string; count: number }[]
+  invoices: Receivable[]
+}
+
+/** Stored states of a document; "pagada" and "vencida" only exist in the balance view. */
+export type InvoiceStatus = 'borrador' | 'emitida' | 'anulada' | 'convertido' | 'rectificada' | 'sustituido'
+
+export const INVOICE_STATUS_LABELS: Record<InvoiceStatus, string> = {
+  borrador: 'Borrador', emitida: 'Emitida', anulada: 'Anulada', convertido: 'Convertido a REAGP', rectificada: 'Rectificada',
+  sustituido: 'Sustituido',
+}
+
+export interface InvoiceRef {
+  id: string
+  invoice_number: string | null
+  status: InvoiceStatus
+  traceability_number: string | null
+}
+
+/** Fiscal data of a customer: as printed on a document, or in the company record today. */
+export interface FiscalData { name: string | null; tax_id: string | null; address: string | null }
+
+/** An issued document whose company changed its fiscal data since: to rectify or to dismiss. */
+export interface FiscalChangeAlert {
+  invoice: InvoiceRef
+  issue_date: string | null
+  company_id: string
+  company_name: string
+  printed: FiscalData // the data on the document
+  current: FiscalData // the data of the company today
+}
+
+/** How an earlier document led to a later one. */
+/** What a document is in the story of a sale. */
+export type DocumentKind =
+  | 'recibo_vda' | 'recibo_vda_empresa' | 'recibo_reagp' | 'rectificativo' | 'trazabilidad_rectificativa'
+  | 'trazabilidad_propia' | 'otro'
+
+/** How a document relates to an earlier one: it replaces it, rectifies it or has it as traceability document. */
+export interface HistoryLink {
+  relation: 'sustituye' | 'rectifica' | 'trazabilidad' | 'emitido_con'
+  id: string | null // null: a traceability number issued with a receipt, not a document of its own
+  invoice_number: string | null
+}
+
+/** One document of the story of a sale. */
+export interface InvoiceHistoryEntry {
+  id: string | null // null: a traceability number issued with a receipt (kind trazabilidad_propia)
+  invoice_number: string | null
+  traceability_number: string | null
+  status: InvoiceStatus
+  issue_date: string | null
+  kind: DocumentKind
+  rectification_type: RectificationType | null
+  current: boolean // the document being read
+  links: HistoryLink[] // relations to earlier documents
+}
+
+/** The traceability document to cover with a REAGP receipt (and the company, when it was to an individual). */
+export interface ConvertPayload {
+  source_id: string
+  company_id?: string | null
+  issue_date?: string | null
+  notes?: string | null
+}
+
+export interface RectifyPayload {
+  reason: string
+  lines: InvoiceLinePayload[]
+  issue_date?: string | null
+  notes?: string | null
+  customer_name?: string | null // documents to a company: fiscal data of the rectifying one
+  customer_tax_id?: string | null
+  customer_address?: string | null
+  update_client?: boolean // also save that data in the company record
 }
 
 export interface InvoiceConfig {
@@ -223,10 +388,11 @@ export interface InvoiceLinePayload {
   description: string
   unit: string
   quantity: string
-  unit_price: string
+  unit_price?: string | null // base price (before VAT and REAGP amounts)
+  final_unit_price?: string | null // what the customer pays per unit: the server works out the base
 }
 
-export interface PreviewLinePayload { quantity: string; unit_price: string }
+export interface PreviewLinePayload { quantity: string; unit_price?: string | null; final_unit_price?: string | null }
 
 /** A company created together with the invoice; every billing field is mandatory. */
 export interface NewCompanyPayload {
@@ -258,9 +424,28 @@ export interface InvoicePayload {
 /** Delivered orders from `start` to today. */
 export interface SalesPeriod {
   start: string
-  total: string
-  orders: number
-  orders_missing_price: number
+  total: string // revenue of the documents that count: base + REAGP compensation
+  documents: number
+  undocumented_orders: number // delivered orders of the period without document yet
+}
+
+export interface Analytics {
+  start: string
+  end: string
+  revenue: string
+  documents: number
+  kilos: string
+  avg_price_per_kg: string | null
+  by_month: { month: string; revenue: string; documents: number; kilos: string }[]
+  top_customers: { company_id: string | null; name: string; revenue: string; documents: number; share: string; avg_days_to_pay: string | null }[]
+  concentration: string
+  by_customer_type: { label: string; revenue: string; documents: number }[]
+  by_product: { product: string; kilos: string; base: string; avg_price_per_kg: string | null; cost: string | null; margin: string | null }[]
+  waste: { reason: string; quantity: string; cost: string }[]
+  funnel: { status: CustomerStatus; count: number }[]
+  conversion_rate: string | null
+  avg_days_to_customer: string | null
+  avg_days_to_pay: string | null
 }
 
 export interface SalesSummary {
@@ -286,7 +471,7 @@ export interface Dashboard {
   recent_interactions: Interaction[]
 }
 
-export const ALERT_TYPES = ['stock_insuficiente', 'lote_por_caducar', 'stock_bajo', 'nota_en_revision', 'pedido_sin_fecha_entrega', 'nota_procesada', 'pedido_incompleto'] as const
+export const ALERT_TYPES = ['stock_insuficiente', 'lote_por_caducar', 'stock_bajo', 'nota_en_revision', 'pedido_sin_fecha_entrega', 'nota_procesada', 'pedido_incompleto', 'cobro_vencido'] as const
 export type AlertType = (typeof ALERT_TYPES)[number]
 export type AlertSeverity = 'info' | 'aviso' | 'critico'
 
@@ -298,6 +483,7 @@ export const ALERT_TYPE_LABELS: Record<AlertType, string> = {
   pedido_sin_fecha_entrega: 'Pedido sin fecha de entrega',
   nota_procesada: 'Nota procesada',
   pedido_incompleto: 'Pedido incompleto',
+  cobro_vencido: 'Cobro vencido',
 }
 
 /** An alert raised by an agent (`data.suggested_companies` lists who to offer an expiring lot to). */

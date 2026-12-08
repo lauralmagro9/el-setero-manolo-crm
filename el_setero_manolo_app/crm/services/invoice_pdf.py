@@ -11,11 +11,13 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import cm
 from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from ... import enums as e
 from ... import models as m
 from ...config import PROJECT_ROOT, settings
 from ...utils import (
     format_money, format_quantity, format_sale_code, stored_invoice_amounts, strip_sale_code,
 )
+from .invoice_lines import chain_root, current_lines, differences_of, replaced_documents
 
 GREY = colors.HexColor("#555555")
 LIGHT = colors.HexColor("#EFEFEF")
@@ -146,9 +148,21 @@ def render_invoice_pdf(invoice: m.Invoice) -> bytes:
     title = settings.invoicing.titles.as_dict().get(invoice.invoice_type.value, "Factura")
     if reagp:
         title = settings.invoicing.reagp.title
+    original = invoice.rectified_invoice
+    if original is not None:
+        title = settings.invoicing.rectification.title
+        if invoice.rectification_type == e.RectificationType.DIFFERENCES:
+            title = settings.invoicing.rectification.differences_title
     tax_id = strip_sale_code(issuer.tax_id, issuer.sale_code_prefix) if reagp else issuer.tax_id
     issue_date = _date(invoice.issue_date)
-    story = _header(title, [f"Nº: {invoice.invoice_number or ''}"], st)
+    references = [f"Nº: {invoice.invoice_number or ''}"]
+    if original is not None:
+        # By substitution it rectifies the whole chain: the original and its rectifications by differences
+        rectified = replaced_documents(invoice) or [original]
+        references.append("Rectifica al Nº: " + ", ".join(d.invoice_number or "" for d in rectified))
+    story = _header(title, references, st)
+    if invoice.status == e.InvoiceStatus.VOIDED:
+        story += [Paragraph(escape(f"DOCUMENTO ANULADO: {invoice.void_reason or ''}"), st["bold"]), Spacer(1, 0.4 * cm)]
     # A REAGP receipt goes straight to the name, with the holder's own address and the place of operation
     holder = None if reagp else Paragraph(escape(issuer.holder_label) + ":", st["base"])
     address = (_labelled(issuer.home_address_label, issuer.home_address, st) if reagp
@@ -200,6 +214,8 @@ def render_invoice_pdf(invoice: m.Invoice) -> bytes:
     totals = Table(total_rows, colWidths=[width * 0.75, width * 0.25], hAlign="LEFT")
     totals.setStyle(TableStyle([("LINEABOVE", (0, -1), (-1, -1), 0.5, LINE)]))
     story.append(totals)
+    if original is not None:
+        story += [Spacer(1, 0.8 * cm), _labelled("Motivo de la rectificación", invoice.rectification_reason, st)]
     if reagp:
         story += [Spacer(1, 0.8 * cm), Paragraph(escape(settings.invoicing.reagp.legend), st["base"])]
     if invoice.notes:
@@ -210,14 +226,47 @@ def render_invoice_pdf(invoice: m.Invoice) -> bytes:
     return _build(story, invoice.invoice_number or title)
 
 
+def _previous_traceability(invoice: m.Invoice) -> m.Invoice | None:
+    """The document whose traceability a rectifying receipt replaced: its original or, by differences, the
+    latest earlier rectification by differences that issued a traceability document."""
+    original = invoice.rectified_invoice
+    if original is None:
+        return None
+    if invoice.rectification_type == e.RectificationType.DIFFERENCES:
+        root = chain_root(invoice)
+        earlier = [d for d in differences_of(root, until=invoice) if d is not invoice and d.traceability_number]
+        return earlier[-1] if earlier else root
+    # By substitution: the latest document of the replaced chain that issued a traceability document
+    return next((d for d in reversed(replaced_documents(invoice)) if d.traceability_number), original)
+
+
+def _replaced_traceability(invoice: m.Invoice) -> str | None:
+    """Number of the traceability document a rectifying receipt replaces, when it issued a new one."""
+    previous = _previous_traceability(invoice)
+    number = previous.traceability_number if previous is not None else None
+    return number if number and number != invoice.traceability_number else None
+
+
+def _traceability_items(invoice: m.Invoice) -> list[m.InvoiceItem]:
+    """The goods a traceability document records: all of them, also for a rectification by differences."""
+    if invoice.rectification_type != e.RectificationType.DIFFERENCES:
+        return list(invoice.items)
+    if invoice.sources:
+        return list(invoice.sources[0].items)  # the VDA receipt issued with it
+    return current_lines(chain_root(invoice), until=invoice)
+
+
 def render_traceability_pdf(invoice: m.Invoice) -> bytes:
     """Return the traceability document of a REAGP receipt: who, what and how much; no prices."""
     st = _styles()
     issuer = settings.issuer
     reagp = settings.invoicing.reagp
     width = _frame_width()
-    story = _header(reagp.traceability_title, [f"Nº: {invoice.traceability_number or ''}",
-                                              f"Recibo asociado Nº: {invoice.invoice_number or ''}"], st)
+    references = [f"Nº: {invoice.traceability_number or ''}", f"Recibo asociado Nº: {invoice.invoice_number or ''}"]
+    replaced = _replaced_traceability(invoice)
+    if replaced:
+        references.append(f"{settings.invoicing.rectification.traceability_label}: {replaced}")
+    story = _header(reagp.traceability_title, references, st)
     story += _parties(invoice, [
         _labelled(issuer.sale_code_label, _sale_code(), st),
         Paragraph(escape(issuer.holder_label) + ":", st["base"]),
@@ -229,7 +278,7 @@ def render_traceability_pdf(invoice: m.Invoice) -> bytes:
 
     cell, head = st["cell"], st["head"]
     rows = [[Paragraph(t, head) for t in ("ESPECIE", "PRODUCTO", "DESCRIPCIÓN", "PESO")]]
-    for item in invoice.items:
+    for item in _traceability_items(invoice):
         rows.append([
             Paragraph(escape(item.species or item.product_name or ""), cell),
             Paragraph(escape(item.product_name or ""), cell),

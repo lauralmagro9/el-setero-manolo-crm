@@ -1,4 +1,4 @@
-"""Stock agent: watches orders and lots and raises alerts. The rules are plain queries, no model.
+"""Stock agent: watches orders, lots and overdue payments and raises alerts. The rules are plain queries, no model.
 
 The model (optional) only writes the text of an alert from facts the rules already found.
 Each alert has a dedupe key (type + entity + day), so running the agent many times a day is safe.
@@ -18,8 +18,9 @@ from .... import models as m
 from .... import schemas as s
 from ... import view_models as v
 from ....config import settings
-from ....utils import format_quantity
+from ....utils import format_money, format_quantity
 from .. import alerts as alerts_svc
+from .. import payments as payments_svc
 from .llm import LLM, get_llm, is_configured
 from .utils import system_actor
 
@@ -186,6 +187,24 @@ def _check_low_stock(session: Session, today: date, llm: LLM | None) -> int:
     return created
 
 
+def _check_overdue_payments(session: Session, today: date) -> int:
+    """Alert once for each issued document past its due date with something still to collect."""
+    created = 0
+    for row in payments_svc.overdue_balances(session, today):
+        days = (today - row.due_date).days
+        alert = alerts_svc.create_alert(
+            session, type=e.AlertType.OVERDUE_PAYMENT,
+            severity=e.AlertSeverity(settings.agents.stock.overdue_payment_severity),
+            message=(f"Cobro vencido: {row.invoice_number} de {row.customer_name or 'un particular'}, "
+                     f"{format_money(row.outstanding_amount)} pendientes desde hace {days} días."),
+            dedupe_key=f"{e.AlertType.OVERDUE_PAYMENT}:invoice:{row.invoice_id}",
+            company_id=row.company_id, order_id=row.order_id,
+            data={"invoice_id": str(row.invoice_id), "outstanding": str(row.outstanding_amount)},
+        )
+        created += alert is not None
+    return created
+
+
 def run_stock_agent(session: Session, today: date | None = None, llm: LLM | None = None) -> s.StockAgentRunOut:
     """Evaluate every stock rule once and log the run in AgentExecution.
 
@@ -201,6 +220,7 @@ def run_stock_agent(session: Session, today: date | None = None, llm: LLM | None
             "insufficient_stock": _check_insufficient_stock(session, today, llm),
             "expiring_lots": _check_expiring_lots(session, today, llm),
             "low_stock": _check_low_stock(session, today, llm),
+            "overdue_payments": _check_overdue_payments(session, today),
         }
         session.add(m.AgentExecution(
             agent_name=AGENT_NAME, started_at=started, finished_at=datetime.now(), input={"today": today.isoformat()},

@@ -91,6 +91,9 @@ withholding_rate = 0.02
 # Each company has its own letter, assigned on its first REAGP receipt: A, B ... Z, then AA, BB ... ZZ, AAA...
 # Its receipts are numbered <letter>-<sequence> (A-0001); the sequence never restarts, so no number repeats.
 company_letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+# New companies never get a letter starting with this prefix (R, RR...): it is kept for the rectifying series
+# of each customer (RA-0001), so the two kinds of numbers never collide
+skip_letter_prefix = "R"
 number_format = "{key}-{sequence}"
 # Lines of a REAGP receipt must be weighed in this unit (the traceability document states the exact weight)
 weight_unit = "kg"
@@ -98,6 +101,45 @@ operation_place_label = "Lugar de la operación"
 operation_place = "Parauta (España)"
 traceability_title = "DOCUMENTO DE TRAZABILIDAD"
 legend = "Agricultor acogido al Régimen Especial de Agricultura, Ganadería y Pesca del IVA."
+
+# When a document has to be paid: issue date + the company's own terms (payment_terms_days), or these
+# defaults. A receipt to an individual is paid on delivery (0 days).
+[invoicing.payments]
+default_terms_days = 30
+individual_terms_days = 0
+# Upper limits (days overdue) of the groups of the collections report; the last group is "more than"
+aging_buckets = [30, 60]
+
+# Rectifying documents: they replace an issued one (which becomes "rectificada") and have their own
+# yearly series. The key must not look like a company letter series (A, BB...), so it never collides.
+[invoicing.rectification]
+series_key = "RECT"
+number_format = "R{year}-{sequence}"
+title = "Recibo rectificativo"
+# A rectification by differences holds only the adjustment (the original keeps counting)
+differences_title = "Recibo rectificativo por diferencias"
+# Documents of a company are rectified in that company's own series: prefix + its letter (RA-0001, RB-0001...).
+# The sequence never restarts. The series above is kept for tickets to individuals (no customer).
+client_series_prefix = "R"
+client_number_format = "{key}-{sequence}"
+# Rectifying a REAGP receipt whose traceability document changes (buyer data, products or quantities)
+# also issues a new traceability document, which names the one it replaces with this label
+traceability_label = "Rectifica al documento de trazabilidad Nº"
+
+# A ticket to an individual that becomes a REAGP receipt is replaced by a new VDA receipt with the buyer's
+# data (next number of the general series); these notes are added to both documents
+[invoicing.substitution]
+replaces_note = "Sustituye al recibo {number}"
+replaced_note = "Sustituido por el recibo {number}"
+
+# Exceptional fix: a VDA receipt already given to the customer becomes the traceability document of a
+# REAGP receipt issued without one (python -m el_setero_manolo_app.crm.link_traceability)
+[invoicing.linking]
+ticket_note = "Documento de trazabilidad del recibo {number}"
+receipt_note = "Su documento de trazabilidad es el recibo {number}"
+# Largest difference in EUR accepted between both totals (receipts issued before the exact final-price
+# rounding may be a few cents below the ticket); the receipt's total is the one that counts
+max_total_difference = 0.05
 
 [email]
 # When false, invoices are saved with email status "pending", nothing is sent (dev default) and the app
@@ -246,6 +288,15 @@ expiry_alert_days = 14
 low_stock_threshold = 2
 recent_activity_limit = 10
 
+[analytics]
+# Every figure counts only documents that still count as sales: issued, not voided, converted or rectified.
+# Revenue = taxable base + REAGP compensation (VAT and the IRPF withheld are not income).
+# How many customers the ranking lists, and how many of the biggest make up the "concentration"
+top_customers = 10
+concentration_customers = 5
+# Unit whose quantities are added up as kilos sold
+weight_unit = "kg"
+
 [voice_notes]
 max_size_mb = 10
 # Parameters such as ";codecs=opus" are ignored when matching
@@ -340,6 +391,8 @@ NEVER guess or invent data: use null for whatever the note does not say."""
 insufficient_severity = "critico"
 expiring_severity = "aviso"
 low_stock_severity = "info"
+# A document past its due date with something to collect (one alert per document)
+overdue_payment_severity = "aviso"
 # Orders in these states count as demand (values of OrderStatus)
 open_order_statuses = ["Nuevo", "Acordando precio", "Esperando confirmación", "Confirmado"]
 # Past orders in these states do not count as a purchase history

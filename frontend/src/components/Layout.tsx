@@ -1,4 +1,4 @@
-import { ArrowLeft, Bell, Building2, ClipboardList, ContactRound, FileText, Package, KanbanSquare, LayoutDashboard, LogOut, MessageSquare, Mic, Moon, Sun } from 'lucide-react'
+import { ArrowLeft, BarChart3, Bell, Building2, ClipboardList, ContactRound, FileText, Package, KanbanSquare, LayoutDashboard, LogOut, MessageSquare, Mic, Moon, Sun } from 'lucide-react'
 import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/lib/auth'
@@ -14,6 +14,7 @@ const NAV: { to: string; label: string; icon: typeof FileText; end?: boolean }[]
   { to: '/crm/interacciones', label: 'Notas', icon: MessageSquare },
   { to: '/crm/pedidos', label: 'Pedidos', icon: ClipboardList },
   { to: '/crm/facturas', label: 'Facturas', icon: FileText, end: true },
+  { to: '/crm/analisis', label: 'Análisis', icon: BarChart3 },
   { to: '/crm/productos', label: 'Productos', icon: Package },
 ]
 
