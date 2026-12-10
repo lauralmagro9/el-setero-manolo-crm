@@ -15,6 +15,7 @@ from . import alerts as alerts_svc
 from . import deletion
 from . import interactions as interactions_svc
 from . import payments as payments_svc
+from . import tasks as tasks_svc
 from .errors import InvalidReferenceError, NotFoundError
 
 
@@ -225,8 +226,12 @@ def update_order(session: Session, order_id: uuid.UUID, data: s.OrderUpdate) -> 
     _check_customer(session, company_id, contact_id)
     if items is not None:
         _update_items(session, order, items)
+    status_changed = "status" in changes and changes["status"] != order.status
     for key, value in changes.items():
         setattr(order, key, value)
     session.commit()
     session.expire(order)
-    return session.get(m.Order, order_id)
+    order = session.get(m.Order, order_id)
+    if status_changed:
+        tasks_svc.on_order_status(session, order)
+    return order

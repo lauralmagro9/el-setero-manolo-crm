@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from ... import enums as e
 from ... import models as m
 from ... import schemas as s
+from ...config import settings
 from ...utils import paginate
 from .companies import get_company, get_contact
 from .errors import InvalidReferenceError, NotFoundError
@@ -88,7 +89,8 @@ def create_interaction(session: Session, data: s.InteractionIn, created_by: str 
         summary=data.summary,
         notes=data.notes,
         source=e.InteractionSource.MANUAL,
-        processing_status=e.ProcessingStatus.PROCESSED,  # already structured: no agent needed
+        # Already structured, but the notes agent still reads it for orders, tasks and facts (if enabled)
+        processing_status=e.ProcessingStatus.PENDING if settings.note_agent.process_manual else e.ProcessingStatus.PROCESSED,
         created_by=created_by,
     )
     session.add(interaction)

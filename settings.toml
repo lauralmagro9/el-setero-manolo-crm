@@ -335,9 +335,10 @@ default_extension = "webm"
 "audio/wav" = "wav"
 
 [agents]
-# Run the order agent in the background right after a voice note is uploaded.
+# Run the order agent (Groq) in the background right after a voice note is uploaded.
 # It is skipped (the note stays pending) while the Groq key is missing.
-auto_process = true
+# Off: the CRM voice notes are processed by the notes agent (scheduled Claude task, see [note_agent]).
+auto_process = false
 # Groq chat model used by the agents (it must support JSON schema outputs).
 model = "openai/gpt-oss-20b"
 api_key = ""
@@ -406,3 +407,51 @@ text_system_prompt = """\
 You write short alerts (maximum 2 sentences, in Spanish) for a mushroom business owner. \
 Use only the facts you are given and, if suggested customers are listed, say who could be offered \
 the product."""
+
+[tasks]
+# Titles of the tasks the CRM creates by itself ({customer}, {date}, {number} are filled in)
+create_invoice_title = "Crear factura del pedido de {customer} ({date})"
+record_payment_title = "Registrar cobro de la factura {number} de {customer}"
+# Statuses of an order after which the "crear_factura" task is created (values of OrderStatus)
+invoice_after_statuses = ["Entregado"]
+
+[note_agent]
+# Agent that processes the CRM voice notes through the tools of crm/services/agents/note_tools.py
+agent_name = "note_agent"
+# Interactions typed by hand also go to the agent (orders, tasks, facts...); what Laura typed is never rewritten
+process_manual = true
+# Longest automatic summary of a company (characters): two or three lines
+summary_max_chars = 400
+# Tool calls allowed per note (stops a run that loops)
+max_tool_calls_per_note = 25
+# Recent interactions and open tasks shown in the customer profile
+profile_interactions = 5
+profile_tasks = 10
+# Orders listed by get_customer_orders
+orders_listed = 10
+# Topics suggested for the "Lo que hay que saber" block of a company (the agent may create others)
+suggested_topics = ["Preferencias", "Reparto", "Pago", "Incidencias"]
+# Order statuses the agent may set by itself; any other (e.g. Cancelado) becomes a proposal
+auto_order_statuses = ["Acordando precio", "Esperando confirmación", "Confirmado", "Entregado"]
+# Order status in which the agent may change the lines by itself; otherwise it is a proposal
+editable_order_status = "Nuevo"
+# Notes left 'procesando' longer than this by the notes agent are released when the next run claims notes
+processing_timeout_minutes = 30
+# Notes claimed per call of POST /api/note-agent/claim (at most claim_max_limit)
+claim_limit = 10
+claim_max_limit = 50
+# Days listed in the calendar given with each note to resolve "el viernes", "mañana"...
+calendar_days = 14
+# Alerts raised when a note is finished ({summary} and {question} are filled in)
+processed_message = "Nota procesada: {summary}"
+question_message = "El agente tiene una duda sobre una nota: {question}"
+stale_message = "El agente dejó una nota a medias: revisa lo que hizo"
+
+[note_agent_client]
+# Base URL of the API the scheduled task drives the notes agent through (override with NOTE_AGENT_CLIENT_API_URL)
+api_url = "http://127.0.0.1:8000"
+# Folder (relative to the project root) where `claim` writes the claimed notes; the login token is cached there too
+output_dir = "notes-inbox"
+timeout_seconds = 60
+# Seconds before its expiry at which a cached login token is renewed
+token_margin_seconds = 120

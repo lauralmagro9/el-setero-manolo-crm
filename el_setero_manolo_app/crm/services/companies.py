@@ -13,7 +13,7 @@ from ... import models as m
 from ... import schemas as s
 from ...utils import paginate
 from . import deletion
-from .errors import ConflictError, NotFoundError
+from .errors import ConflictError, InvalidReferenceError, NotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +77,43 @@ def create_company(session: Session, data: s.CompanyIn) -> m.Company:
     _save(session, "CIF/NIF")
     logger.info("Company created: %s (%s)", company.name, company.id)
     return get_company(session, company.id)
+
+
+def create_pending_company(
+    session: Session,
+    *,
+    name: str,
+    company_types: list[e.CompanyType] | None = None,
+    city: str | None = None,
+    address: str | None = None,
+    phone: str | None = None,
+    customer_status: e.CustomerStatus = e.CustomerStatus.CONTACTED,
+) -> m.Company:
+    """Create a customer found in a voice note with only what the note says, marked for review.
+
+    Unlike `create_company` the address and the type may be missing: the user completes them when
+    confirming it.
+    """
+    name = (name or "").strip()
+    if not name:
+        raise InvalidReferenceError("La empresa necesita un nombre")
+    company = m.Company(
+        name=name, roles=[e.Role.CUSTOMER.value], type=[t.value for t in company_types or []],
+        city=city, address=address, phone=phone, customer_status=customer_status, pending_review=True,
+    )
+    session.add(company)
+    _save(session, "CIF/NIF")
+    logger.info("Company created for review: %s (%s)", company.name, company.id)
+    return get_company(session, company.id)
+
+
+def confirm_reviewed(session: Session, model: type[m.Company] | type[m.Contact], record_id: uuid.UUID) -> None:
+    """Mark a company or contact created by the agent as checked by the user."""
+    record = session.get(model, record_id)
+    if record is None:
+        raise NotFoundError("Registro no encontrado")
+    record.pending_review = False
+    session.commit()
 
 
 def update_company(session: Session, company_id: uuid.UUID, data: s.CompanyUpdate) -> m.Company:

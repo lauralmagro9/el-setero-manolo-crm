@@ -13,6 +13,7 @@ from ... import schemas as s
 from ...config import settings
 from ..view_models import InvoiceBalance
 from . import deletion
+from . import tasks as tasks_svc
 from .errors import ConflictError, InvalidReferenceError, NotFoundError
 
 # Value of invoice_balance.status for a fully paid invoice (see views.py)
@@ -71,6 +72,7 @@ def add_payment(session: Session, invoice_id: uuid.UUID, data: s.PaymentIn) -> m
     )
     session.add(payment)
     session.commit()
+    tasks_svc.on_payment(session, invoice_id)
     return payment
 
 
@@ -95,6 +97,7 @@ def set_paid(
                 paid_at=paid_at or datetime.now().replace(microsecond=0),
             ))
             session.commit()
+            tasks_svc.on_payment(session, invoice_id)
         return
     for payment_id in session.scalars(select(m.Payment.id).where(m.Payment.invoice_id == invoice_id)).all():
         deletion.delete_record(session, m.Payment, payment_id)

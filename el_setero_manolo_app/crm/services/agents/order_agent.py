@@ -26,19 +26,11 @@ from .. import order_drafts as drafts_svc
 from .. import orders as orders_svc
 from ..errors import ServiceError
 from .llm import LLM, get_llm
-from .utils import WEEKDAYS, calendar_hint, match_score, system_actor
+from .utils import WEEKDAYS, calendar_hint, find_customers, find_products, system_actor, top_tier
 
 logger = logging.getLogger(__name__)
 
 AGENT_NAME = "order_agent"
-SCORE_TIE_MARGIN = 0.05  # candidates this close to the best one are considered equally good
-
-
-def _top_tier(candidates: list[dict]) -> list[dict]:
-    """Return the candidates whose score is within SCORE_TIE_MARGIN of the best one (best first)."""
-    if not candidates:
-        return []
-    return [c for c in candidates if c["score"] >= candidates[0]["score"] - SCORE_TIE_MARGIN]
 
 
 class OrderToolbox:
@@ -69,56 +61,13 @@ class OrderToolbox:
         self.log.append({"tool": name, "arguments": arguments, "result": result})
         return result
 
-    @staticmethod
-    def _ranked(scored: list[dict]) -> list[dict]:
-        """Keep the candidates above the cutoff, best first, limited to max_candidates."""
-        cfg = settings.agents
-        kept = [c for c in scored if c["score"] >= cfg.match_cutoff]
-        kept.sort(key=lambda c: -c["score"])
-        return kept[: cfg.max_candidates]
-
     def _tool_find_contact(self, name: str) -> dict:
         """Fuzzy search over contacts (person or company name) and companies."""
-        scored = []
-        # Private customers are left out: the agent never guesses one from a name (see _resolve_customer)
-        with_company = select(m.Contact).where(m.Contact.company_id.is_not(None))
-        contacts = self.session.scalars(with_company).unique().all()
-        for contact in contacts:
-            full_name = f"{contact.first_name} {contact.last_name or ''}".strip()
-            score = max(match_score(name, full_name), match_score(name, contact.first_name),
-                        match_score(name, contact.company.name))
-            scored.append({
-                "contact_id": str(contact.id), "contact_name": full_name,
-                "company_id": str(contact.company_id), "company_name": contact.company.name,
-                "score": round(score, 2),
-            })
-        with_contacts = {c.company_id for c in contacts}
-        for company in self.session.scalars(select(m.Company)).unique().all():
-            if company.id in with_contacts:
-                continue  # already offered through its contacts
-            scored.append({
-                "contact_id": None, "contact_name": None, "company_id": str(company.id),
-                "company_name": company.name, "score": round(match_score(name, company.name), 2),
-            })
-        candidates = self._ranked(scored)
-        top = _top_tier(candidates)
-        ambiguous = (
-            len({c["company_id"] for c in top}) > 1
-            or len({c["contact_id"] for c in top if c["contact_id"]}) > 1
-        )
-        return {"candidates": candidates, "ambiguous": ambiguous}
+        return find_customers(self.session, name)
 
     def _tool_find_product(self, name: str) -> dict:
         """Fuzzy search over the active products (name, species and aliases)."""
-        scored = []
-        for product in self.session.scalars(select(m.Product).where(m.Product.is_active)):
-            names = [product.name, product.species, *(product.aliases or [])]
-            scored.append({
-                "product_id": str(product.id), "name": product.name, "unit": product.base_unit,
-                "score": round(max(match_score(name, n) for n in names), 2),
-            })
-        candidates = self._ranked(scored)
-        return {"candidates": candidates, "ambiguous": len(_top_tier(candidates)) > 1}
+        return find_products(self.session, name)
 
     def _tool_create_order(self, company_id: str | None, items: list, contact_id: str | None = None,
                            delivery_date: str | None = None) -> dict:
@@ -238,9 +187,9 @@ def _pick_customer(toolbox: OrderToolbox, person: str | None, business: str | No
     """Find the customer from the names said in the note; it is certain only when one candidate fits."""
     if not person and not business:
         return Customer(problem="la nota no dice de qué cliente habla")
-    people = _top_tier(toolbox.run("find_contact", {"name": person}).get("candidates", [])) if person else []
+    people = top_tier(toolbox.run("find_contact", {"name": person}).get("candidates", [])) if person else []
     if business:
-        companies = _top_tier(toolbox.run("find_contact", {"name": business}).get("candidates", []))
+        companies = top_tier(toolbox.run("find_contact", {"name": business}).get("candidates", []))
         company_ids = {c["company_id"] for c in companies}
         if not company_ids:
             return Customer(problem=f"no encuentro la empresa «{business}»")
@@ -279,7 +228,7 @@ def _resolve_customer(toolbox: OrderToolbox, extraction: s.NoteExtraction) -> Cu
 def _resolve_item(toolbox: OrderToolbox, item: s.ExtractedItem) -> tuple[dict, list[str]]:
     """Return the line (with the product id when certain) and what is missing or doubtful about it."""
     name = item.product_name.strip()
-    top = _top_tier(toolbox.run("find_product", {"name": name}).get("candidates", []))
+    top = top_tier(toolbox.run("find_product", {"name": name}).get("candidates", []))
     problems = []
     product_id = None
     if len(top) == 1:

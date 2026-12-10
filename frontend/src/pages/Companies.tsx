@@ -2,7 +2,7 @@ import { Plus, Search } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import CompanyForm from '@/components/CompanyForm'
-import { Button, Card, EmptyState, ErrorMessage, Input, Modal, PageHeader, Select, Spinner } from '@/components/ui'
+import { Badge, Button, Card, EmptyState, ErrorMessage, Input, Modal, PageHeader, Select, Spinner } from '@/components/ui'
 import { useCompanies } from '@/lib/hooks'
 import { COMPANY_TYPES, CUSTOMER_STATUSES, ROLES, type Company } from '@/lib/types'
 import { fullName } from '@/lib/utils'
@@ -58,7 +58,7 @@ export default function CompaniesPage() {
               <tbody>
                 {data.items.map((c: Company) => (
                   <tr key={c.id} onClick={() => navigate(`/crm/empresas/${c.id}`)} className="cursor-pointer border-t border-border hover:bg-primary-soft">
-                    <td className="p-3 font-medium">{c.name}</td>
+                    <td className="p-3 font-medium">{c.name} {c.pending_review && <Badge tone="red">Por revisar</Badge>}</td>
                     <td className="p-3 capitalize">{c.type.join(', ')}</td>
                     <td className="p-3">
                       {c.primary_contact ? (
@@ -79,7 +79,7 @@ export default function CompaniesPage() {
             {data.items.map((c: Company) => (
               <Link key={c.id} to={`/crm/empresas/${c.id}`}>
                 <Card className="flex flex-col gap-1">
-                  <span className="font-semibold">{c.name}</span>
+                  <span className="font-semibold">{c.name} {c.pending_review && <Badge tone="red">Por revisar</Badge>}</span>
                   <span className="text-sm capitalize text-muted">{c.type.join(', ')}{c.city && ` · ${c.city}`}</span>
                   {c.primary_contact && <span className="text-sm">Contacto principal: {fullName(c.primary_contact.first_name, c.primary_contact.last_name)}</span>}
                 </Card>

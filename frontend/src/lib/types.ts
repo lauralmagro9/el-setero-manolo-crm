@@ -9,7 +9,7 @@ export const CUSTOMER_STATUSES = [
 export const SUPPLIER_STATUSES = ['Contactado', 'Activo', 'Inactivo'] as const
 export const INTERACTION_TYPES = ['Llamada', 'Reunión en persona', 'WhatsApp', 'Correo', 'Otro'] as const
 export const DIRECTIONS = ['Entrante', 'Saliente'] as const
-export const PROCESSING_STATUSES = ['pendiente', 'procesando', 'procesada', 'error'] as const
+export const PROCESSING_STATUSES = ['pendiente', 'procesando', 'procesada', 'requiere_respuesta', 'error'] as const
 
 export type Role = (typeof ROLES)[number]
 export type CompanyType = (typeof COMPANY_TYPES)[number]
@@ -53,6 +53,11 @@ export interface Company {
   description: string | null
   payment_terms_days: number | null // empty: the default terms
   preferred_payment_method: PaymentMethod | null
+  /** Created by the notes agent and not checked yet. */
+  pending_review: boolean
+  /** How the customer is going, rewritten by the notes agent with each note. */
+  agent_summary: string | null
+  agent_summary_at: string | null
   primary_contact: PrimaryContact | null
 }
 
@@ -71,6 +76,8 @@ export interface Contact {
   tax_id: string | null // private customer only
   billing_address: string | null // private customer only
   summary: string | null
+  /** Created by the notes agent and not checked yet. */
+  pending_review: boolean
   company: CompanyRef | null
 }
 
@@ -109,7 +116,14 @@ export interface Interaction {
   created_by: string | null
   company: CompanyRef | null
   contact: ContactRef | null
+  /** A complaint or problem (marked by the notes agent or by hand). */
+  is_incident: boolean
+  /** What the notes agent asked about this note, and the user's answer. */
+  agent_question: AgentQuestion | null
+  agent_answer: string | null
 }
+
+export interface AgentQuestion { question: string; options: string[] }
 
 /** A personal voice memo (outside the CRM); only its transcript is kept. */
 export interface VoiceMemo {
@@ -501,6 +515,7 @@ export interface Alert {
     suggested_companies?: { company_id: string; name: string; reason: string }[]
     draft_id?: string; reason?: string | null
     company_name?: string | null; contact_id?: string | null; contact_name?: string | null
+    question?: string; options?: string[]
   } | null
   read_at: string | null
   created_at: string
@@ -571,4 +586,69 @@ export interface OrderDraft {
   transcript: string | null
   company: CompanyRef | null
   contact: ContactRef | null
+}
+
+export type TaskKind = 'libre' | 'crear_factura' | 'registrar_cobro' | 'seguimiento'
+export type TaskStatus = 'pendiente' | 'hecha' | 'descartada'
+
+/** Something to do, tied to a customer, an order or an invoice (some close by themselves). */
+export interface Task {
+  id: string
+  kind: TaskKind
+  title: string
+  description: string | null
+  due_date: string | null
+  status: TaskStatus
+  company_id: string | null
+  contact_id: string | null
+  order_id: string | null
+  invoice_id: string | null
+  interaction_id: string | null
+  created_by_agent: boolean
+  closed_at: string | null
+  closed_reason: 'manual' | 'automatica' | 'ignorada' | null
+  created_at: string
+  company: CompanyRef | null
+  contact: ContactRef | null
+}
+
+/** One fact of "Lo que hay que saber" of a company. */
+export interface CompanyFact {
+  id: string
+  company_id: string
+  topic: string
+  position: number
+  text: string
+  source_interaction_id: string | null
+  created_by_agent: boolean
+  seen_at: string | null
+  archived_at: string | null
+  created_at: string
+}
+
+export interface CompanyFacts { facts: CompanyFact[]; known_topics: string[] }
+
+/** An action the notes agent proposed and that waits for the user. */
+export interface AgentProposal {
+  id: string
+  interaction_id: string | null
+  tool: string
+  input: Record<string, unknown>
+  reasoning: string | null
+  status: 'pendiente' | 'aplicada' | 'descartada'
+  created_at: string
+  description: string
+}
+
+/** One thing the notes agent did with a note. */
+export interface AgentAction {
+  id: string
+  tool: string
+  input: Record<string, unknown>
+  result: Record<string, unknown> | null
+  reasoning: string | null
+  target_table: string | null
+  target_id: string | null
+  dry_run: boolean
+  created_at: string
 }

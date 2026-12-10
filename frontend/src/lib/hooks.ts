@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useEffect, useState } from 'react'
 import { api, apiBlob, qs } from './api'
 import type {
-  FiscalChangeAlert,
+  AgentAction, AgentProposal, CompanyFact, CompanyFacts, FiscalChangeAlert, Task,
   Alert, Analytics, Article, ArticleStatus, Company, CompanyDetail, Contact, ContactSection, ConvertPayload, CustomerStatus, Dashboard, Interaction, Invoice,
   InvoiceConfig, InvoicePayload, InvoiceTotals, InvoiceType, Order, OrderAgentRun, OrderDraft, Page, PaymentPayload, PipelineCard, PreviewLinePayload, Product, Receivables, RectifyPayload, SalesSummary, VoiceMemo,
 } from './types'
@@ -358,3 +358,61 @@ export const completeOrderDraft = (id: string, data: Record<string, unknown>) =>
   api<Order>(`/order-drafts/${id}/complete`, { method: 'POST', json: data })
 
 export const discardOrderDraft = (id: string) => api<OrderDraft>(`/order-drafts/${id}/discard`, { method: 'POST' })
+
+
+// ------------------------------------------------------------------ notes agent: tasks, facts, proposals
+
+export interface TaskFilters { company_id?: string; order_id?: string; status?: string }
+
+/** Tasks (pending ones by default), overdue and dated first. */
+export function useTasks(filters: TaskFilters = {}) {
+  return useQuery({
+    queryKey: ['tasks', filters],
+    queryFn: () => api<Page<Task>>(`/tasks${qs({ ...filters, page_size: 100 })}`),
+  })
+}
+
+export const createTask = (data: Record<string, unknown>) => api<Task>('/tasks', { method: 'POST', json: data })
+export const completeTask = (id: string) => api<Task>(`/tasks/${id}/done`, { method: 'POST' })
+export const dismissTask = (id: string) => api<Task>(`/tasks/${id}/dismiss`, { method: 'POST' })
+
+/** The "Lo que hay que saber" facts of a company and the topics used in the CRM. */
+export function useCompanyFacts(companyId: string | undefined, includeArchived = false) {
+  return useQuery({
+    queryKey: ['facts', companyId, includeArchived],
+    queryFn: () => api<CompanyFacts>(`/companies/${companyId}/facts${qs({ include_archived: includeArchived })}`),
+    enabled: !!companyId,
+  })
+}
+
+export const addFact = (companyId: string, data: { topic: string; text: string }) =>
+  api<CompanyFact>(`/companies/${companyId}/facts`, { method: 'POST', json: data })
+export const editFact = (id: string, data: { topic?: string; text?: string }) =>
+  api<CompanyFact>(`/facts/${id}`, { method: 'PATCH', json: data })
+export const archiveFact = (id: string) => api<CompanyFact>(`/facts/${id}/archive`, { method: 'POST' })
+export const markFactsSeen = (companyId: string) => api<void>(`/companies/${companyId}/facts/seen`, { method: 'POST' })
+
+/** Actions the notes agent proposed and that wait for the user. */
+export function useProposals() {
+  return useQuery({ queryKey: ['proposals'], queryFn: () => api<AgentProposal[]>('/note-agent/proposals') })
+}
+
+export const applyProposal = (id: string) => api<void>(`/note-agent/proposals/${id}/apply`, { method: 'POST' })
+export const discardProposal = (id: string) => api<void>(`/note-agent/proposals/${id}/discard`, { method: 'POST' })
+
+/** What the notes agent did with a note (loaded only when `enabled`). */
+export function useNoteActions(interactionId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['note-actions', interactionId],
+    queryFn: () => api<AgentAction[]>(`/note-agent/notes/${interactionId}/actions`),
+    enabled,
+  })
+}
+
+/** Answer the question the notes agent asked about a note (the next run picks it up). */
+export const answerNoteQuestion = (interactionId: string, answer: string) =>
+  api<unknown>(`/note-agent/notes/${interactionId}/answer`, { method: 'POST', json: { answer } })
+
+/** Mark a company or contact created by the notes agent as checked. */
+export const confirmReviewed = (kind: 'companies' | 'contacts', id: string) =>
+  api<void>(`/${kind}/${id}/reviewed`, { method: 'POST' })

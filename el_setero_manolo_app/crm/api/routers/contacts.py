@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from .... import enums as e
+from .... import models as m
 from .... import schemas as s
 from ...services import companies as svc
 from ..deps import PageParams, get_db
@@ -57,3 +58,9 @@ def update_contact(contact_id: uuid.UUID, data: s.ContactUpdate, db: Session = D
 def delete_contact(contact_id: uuid.UUID, db: Session = Depends(get_db)):
     """Delete a contact."""
     svc.delete_contact(db, contact_id)
+
+
+@router.post("/{contact_id}/reviewed", status_code=status.HTTP_204_NO_CONTENT)
+def confirm_contact(contact_id: uuid.UUID, db: Session = Depends(get_db)):
+    """Mark a contact created by the notes agent as checked."""
+    svc.confirm_reviewed(db, m.Contact, contact_id)

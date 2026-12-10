@@ -60,6 +60,7 @@ class TestVoiceNoteTrigger:
         make_product(session, "Boletus edulis fresco")
         llm = scripted_llm(extraction(contact="Alberto", items=[("boletus", 3)], date="2026-11-20"))
         monkeypatch.setattr(order_agent, "get_llm", lambda: llm)
+        monkeypatch.setitem(runner.settings.agents.as_dict(), "auto_process", True)
         response = upload(client)
         assert response.status_code == 201
         assert response.json()["processing_status"] == "pendiente"  # the answer does not wait for the agent

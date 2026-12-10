@@ -71,3 +71,9 @@ def list_company_contacts(company_id: uuid.UUID, db: Session = Depends(get_db)):
 def delete_company(company_id: uuid.UUID, db: Session = Depends(get_db)):
     """Delete a company and what depends on it (soft delete: it disappears from the app but stays in the database)."""
     deletion.delete_record(db, m.Company, company_id)
+
+
+@router.post("/{company_id}/reviewed", status_code=status.HTTP_204_NO_CONTENT)
+def confirm_company(company_id: uuid.UUID, db: Session = Depends(get_db)):
+    """Mark a company created by the notes agent as checked."""
+    svc.confirm_reviewed(db, m.Company, company_id)

@@ -7,13 +7,19 @@ from datetime import date, timedelta
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .... import models as m
 from ....audit import reset_actor, set_actor
+from ....config import settings
 
 
 CONTAINED_MANY_WORDS = 0.97  # candidate of several words found whole inside the query
 CONTAINED_ONE_WORD = 0.9  # single-word candidate found inside the query
 WORD_MATCH_FACTOR = 0.95  # a match on one word of a longer name counts a little less than a full match
 MIN_WORD_LENGTH = 4  # shorter queries are too ambiguous to be matched word by word
+SCORE_TIE_MARGIN = 0.05  # candidates this close to the best one are considered equally good
 WEEKDAYS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 
 
@@ -63,3 +69,65 @@ def calendar_hint(today: date, days: int) -> str:
         f"- {WEEKDAYS[d.weekday()]} {d.isoformat()}" for d in (today + timedelta(n) for n in range(days))
     )
 
+
+
+def top_tier(candidates: list[dict]) -> list[dict]:
+    """Return the candidates whose score is within SCORE_TIE_MARGIN of the best one (best first)."""
+    if not candidates:
+        return []
+    return [c for c in candidates if c["score"] >= candidates[0]["score"] - SCORE_TIE_MARGIN]
+
+
+def rank_candidates(scored: list[dict]) -> list[dict]:
+    """Keep the candidates above agents.match_cutoff, best first, limited to agents.max_candidates."""
+    cfg = settings.agents
+    kept = [c for c in scored if c["score"] >= cfg.match_cutoff]
+    kept.sort(key=lambda c: -c["score"])
+    return kept[: cfg.max_candidates]
+
+
+def find_customers(session: Session, name: str) -> dict:
+    """Fuzzy search of `name` over company contacts (person or company name) and companies.
+
+    Return {"candidates": [...], "ambiguous": bool}; each candidate has contact_id, contact_name,
+    company_id, company_name and score. Private customers are left out: an agent never guesses one.
+    """
+    scored = []
+    contacts = session.scalars(select(m.Contact).where(m.Contact.company_id.is_not(None))).unique().all()
+    for contact in contacts:
+        full_name = f"{contact.first_name} {contact.last_name or ''}".strip()
+        score = max(match_score(name, full_name), match_score(name, contact.first_name),
+                    match_score(name, contact.company.name))
+        scored.append({
+            "contact_id": str(contact.id), "contact_name": full_name,
+            "company_id": str(contact.company_id), "company_name": contact.company.name,
+            "score": round(score, 2),
+        })
+    with_contacts = {c.company_id for c in contacts}
+    for company in session.scalars(select(m.Company)).unique().all():
+        if company.id in with_contacts:
+            continue  # already offered through its contacts
+        scored.append({
+            "contact_id": None, "contact_name": None, "company_id": str(company.id),
+            "company_name": company.name, "score": round(match_score(name, company.name), 2),
+        })
+    candidates = rank_candidates(scored)
+    top = top_tier(candidates)
+    ambiguous = (
+        len({c["company_id"] for c in top}) > 1
+        or len({c["contact_id"] for c in top if c["contact_id"]}) > 1
+    )
+    return {"candidates": candidates, "ambiguous": ambiguous}
+
+
+def find_products(session: Session, name: str) -> dict:
+    """Fuzzy search of `name` over the active products (name, species and aliases)."""
+    scored = []
+    for product in session.scalars(select(m.Product).where(m.Product.is_active)):
+        names = [product.name, product.species, *(product.aliases or [])]
+        scored.append({
+            "product_id": str(product.id), "name": product.name, "unit": product.base_unit,
+            "score": round(max(match_score(name, n) for n in names), 2),
+        })
+    candidates = rank_candidates(scored)
+    return {"candidates": candidates, "ambiguous": len(top_tier(candidates)) > 1}

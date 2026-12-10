@@ -63,6 +63,7 @@ export default function InteractionForm({ companyId, contactId, onDone }: {
       </div>
       <Field label="Resumen *" error={errors.summary?.message}><Textarea {...register('summary')} /></Field>
       <Field label="Notas"><Textarea {...register('notes')} /></Field>
+      <p className="text-xs text-muted">El agente la leerá después para crear pedidos, tareas o datos de la empresa si hace falta; lo que escribas aquí no lo cambia.</p>
       <ErrorMessage error={mutation.error} />
       <Button type="submit" loading={mutation.isPending}>Guardar interacción</Button>
     </form>

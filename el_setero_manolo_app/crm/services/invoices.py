@@ -20,6 +20,7 @@ from ...utils import (
 )
 from . import deletion
 from . import payments as payments_svc
+from . import tasks as tasks_svc
 from .companies import get_company, get_contact
 from .errors import ConfigurationError, ConflictError, EmailError, InvalidReferenceError, NotFoundError
 from ..view_models import InvoiceBalance
@@ -498,6 +499,7 @@ def create_invoice(session: Session, data: s.InvoiceCreate, created_by: str | No
         session.rollback()
         raise
     logger.info("Invoice %s issued for company %s (by %s)", invoice.invoice_number, invoice.company_id, created_by)
+    tasks_svc.on_invoice_issued(session, invoice)
     return get_invoice(session, invoice.id)
 
 

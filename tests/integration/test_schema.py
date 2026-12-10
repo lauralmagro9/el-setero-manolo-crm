@@ -151,3 +151,44 @@ class TestConstraints:
         session.add(m.Contact(company_id=uuid.uuid4(), first_name="Ana"))
         with pytest.raises(IntegrityError):
             session.commit()
+
+    def test_3_task_needs_a_subject(self, session):
+        """A task that is not linked to a company, contact, order or invoice is refused."""
+        session.add(m.Task(title="Llamar"))
+        with pytest.raises(IntegrityError):
+            session.commit()
+
+    def test_4_duplicate_task_dedupe_key_is_rejected(self, session):
+        """Two live tasks with the same dedupe key violate the unique index."""
+        _, _, order, _ = seed_order_with_lot(session)
+        for _ in range(2):
+            session.add(m.Task(title="Crear factura", kind="crear_factura", order_id=order.id,
+                               dedupe_key=f"crear_factura:order:{order.id}"))
+        with pytest.raises(IntegrityError):
+            session.commit()
+
+    def test_5_note_can_wait_for_an_answer(self, session):
+        """A voice note accepts the 'requiere_respuesta' status and stores the agent's question."""
+        note = m.Interaction(
+            occurred_at=NOW, type="Otro", source="nota_de_voz", transcript="x",
+            processing_status="requiere_respuesta", agent_question={"question": "¿Cuál?", "options": ["A", "B"]},
+        )
+        session.add(note)
+        session.commit()
+        session.refresh(note)
+        assert note.processing_status == "requiere_respuesta"
+        assert note.agent_question["options"] == ["A", "B"]
+        assert note.is_incident is False
+
+    def test_6_new_flags_default_to_false(self, session):
+        """Companies, contacts and facts start not pending review and not created by the agent."""
+        _, _, order, _ = seed_order_with_lot(session)
+        company = session.get(m.Company, order.company_id)
+        contact = m.Contact(company_id=company.id, first_name="Ana")
+        fact = m.CompanyFact(company_id=company.id, topic="Reparto", text="Los jueves por la mañana")
+        session.add_all([contact, fact])
+        session.commit()
+        assert company.pending_review is False
+        assert contact.pending_review is False
+        assert fact.created_by_agent is False
+        assert fact.archived_at is None

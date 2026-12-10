@@ -87,6 +87,7 @@ class ProcessingStatus(StrEnum):
     PENDING = "pendiente"
     PROCESSING = "procesando"
     PROCESSED = "procesada"
+    NEEDS_ANSWER = "requiere_respuesta"  # the agent asked the user and waits for the answer
     ERROR = "error"
 
 
@@ -230,6 +231,39 @@ class OrderDraftStatus(StrEnum):
 
     PENDING = "pendiente"
     COMPLETED = "completada"
+    DISCARDED = "descartada"
+
+
+class TaskKind(StrEnum):
+    """What a task is about; some kinds close by themselves (see services/tasks.py)."""
+
+    FREE = "libre"
+    CREATE_INVOICE = "crear_factura"  # closes when an invoice of its order is issued
+    RECORD_PAYMENT = "registrar_cobro"  # closes when its invoice is fully paid
+    FOLLOW_UP = "seguimiento"
+
+
+class TaskStatus(StrEnum):
+    """State of a task."""
+
+    PENDING = "pendiente"
+    DONE = "hecha"
+    DISMISSED = "descartada"
+
+
+class TaskCloseReason(StrEnum):
+    """How a task was closed."""
+
+    MANUAL = "manual"
+    AUTOMATIC = "automatica"
+    IGNORED = "ignorada"
+
+
+class ProposalStatus(StrEnum):
+    """State of an action the agent proposed and the user has to confirm."""
+
+    PENDING = "pendiente"
+    APPLIED = "aplicada"
     DISCARDED = "descartada"
 
 

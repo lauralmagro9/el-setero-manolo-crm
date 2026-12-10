@@ -225,6 +225,16 @@ def memo_env(monkeypatch, tmp_path):
 
 
 @pytest.fixture
+def note_agent_env(monkeypatch, tmp_path):
+    """Configure the notes agent CLI credentials and send its files to a temporary folder (returned)."""
+    monkeypatch.setitem(settings.supabase.as_dict(), "anon_key", "anon")
+    monkeypatch.setitem(settings.supabase.as_dict(), "username", "laura@example.com")
+    monkeypatch.setitem(settings.supabase.as_dict(), "password", "secret")
+    monkeypatch.setitem(settings.note_agent_client.as_dict(), "output_dir", str(tmp_path / "notes"))
+    return tmp_path / "notes"
+
+
+@pytest.fixture
 def article_env(monkeypatch, tmp_path):
     """Configure the article export and WordPress credentials and send the files to a temporary folder (returned)."""
     monkeypatch.setitem(settings.supabase.as_dict(), "anon_key", "anon")

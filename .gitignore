@@ -10,6 +10,10 @@ __pycache__/
 memos-inbox/
 el_setero_manolo_app/notas/.env.memos
 
+# Notes the scheduled notes-agent task claims (transcripts are private), its token cache and credentials
+notes-inbox/
+el_setero_manolo_app/crm/.env.note_agent
+
 # Files the daily blog task pulls and writes (transcripts are private) and its production credentials
 articles-inbox/
 el_setero_manolo_app/blog/.env.articles

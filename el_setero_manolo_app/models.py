@@ -23,6 +23,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    Uuid,
     event,
     false,
     text,
@@ -116,6 +117,11 @@ class Company(Base):
     # Days the company has to pay a document (empty: [invoicing.payments] default_terms_days)
     payment_terms_days: Mapped[int | None] = mapped_column(Integer)
     preferred_payment_method: Mapped[e.PaymentMethod | None] = mapped_column(enum_column(e.PaymentMethod))
+    # Created by the notes agent and not yet confirmed by the user
+    pending_review: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Short summary of how the customer is going, rewritten by the notes agent (description is the user's own)
+    agent_summary: Mapped[str | None] = mapped_column(Text)
+    agent_summary_at: Mapped[datetime | None] = mapped_column(DateTime)
 
     contacts: Mapped[list["Contact"]] = relationship(back_populates="company")
     status_changes: Mapped[list["StatusChange"]] = relationship(
@@ -159,6 +165,8 @@ class Contact(Base):
     tax_id: Mapped[str | None] = mapped_column(String(30))
     billing_address: Mapped[str | None] = mapped_column(String(300))
     summary: Mapped[str | None] = mapped_column(Text)
+    # Created by the notes agent and not yet confirmed by the user
+    pending_review: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     company: Mapped[Optional["Company"]] = relationship(back_populates="contacts", lazy="joined")
 
@@ -252,6 +260,12 @@ class Interaction(Base):
         enum_column(e.ProcessingStatus), default=e.ProcessingStatus.PENDING, index=True
     )
     external_id: Mapped[str | None] = mapped_column(String(200))
+    # A complaint or problem (product in bad state, late delivery): shown on the company and read by the agent
+    is_incident: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # What the notes agent asked the user ({"question": str, "options": [str]}) and the user's answer;
+    # while unanswered the note stays 'requiere_respuesta'
+    agent_question: Mapped[dict | None] = mapped_column(JSON)
+    agent_answer: Mapped[str | None] = mapped_column(Text)
     company: Mapped[Optional["Company"]] = relationship(foreign_keys=[company_id], lazy="joined")
     contact: Mapped[Optional["Contact"]] = relationship(foreign_keys=[contact_id], lazy="joined")
 
@@ -772,3 +786,118 @@ class Alert(Base):
     def __str__(self) -> str:
         """Readable name shown in the interface."""
         return f"{self.type} · {self.message[:60]}"
+
+
+class AgentAction(Base):
+    """One tool call of the notes agent: what it did, why, and which row it created or changed (to undo it)."""
+
+    __tablename__ = "agent_action"
+
+    id: Mapped[uuid.UUID] = pk_column()
+    execution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_execution.id"), index=True)
+    interaction_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("interaction.id"), index=True)
+    tool: Mapped[str] = mapped_column(String(100))
+    input: Mapped[dict] = mapped_column(JSON, default=dict)
+    result: Mapped[dict | None] = mapped_column(JSON)
+    reasoning: Mapped[str | None] = mapped_column(Text)
+    target_table: Mapped[str | None] = mapped_column(String(100))
+    target_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    # Validated and logged but not applied (agent trial runs)
+    dry_run: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+    def __str__(self) -> str:
+        """Readable name shown in the interface."""
+        return f"{self.tool} · {self.created_at:%Y-%m-%d %H:%M}" if self.created_at else self.tool
+
+
+class AgentProposal(Base):
+    """An action the notes agent may not apply by itself: it waits until the user applies or discards it."""
+
+    __tablename__ = "agent_proposal"
+
+    id: Mapped[uuid.UUID] = pk_column()
+    execution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_execution.id"))
+    interaction_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("interaction.id"))
+    tool: Mapped[str] = mapped_column(String(100))
+    input: Mapped[dict] = mapped_column(JSON, default=dict)
+    reasoning: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[e.ProposalStatus] = mapped_column(
+        enum_column(e.ProposalStatus), default=e.ProposalStatus.PENDING, index=True
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    resolved_by: Mapped[str | None] = mapped_column(String(100))
+
+    def __str__(self) -> str:
+        """Readable name shown in the interface."""
+        return f"Propuesta {self.tool} · {self.status}"
+
+
+# ------------------------------------------------------------------------ Tareas
+
+
+class Task(Base):
+    """Something the user has to do about a customer, an order or an invoice (shown on the home panel).
+
+    Some kinds close by themselves: a 'crear_factura' task when an invoice of its order is issued,
+    a 'registrar_cobro' task when its invoice is paid. `dedupe_key` stops the same task being created twice.
+    """
+
+    __tablename__ = "task"
+    __table_args__ = (
+        Index("uq_task_dedupe_key", "dedupe_key", unique=True, postgresql_where=text("deleted_at IS NULL")),
+        CheckConstraint(
+            "company_id IS NOT NULL OR contact_id IS NOT NULL OR order_id IS NOT NULL OR invoice_id IS NOT NULL",
+            name="ck_task_has_subject",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = pk_column()
+    kind: Mapped[e.TaskKind] = mapped_column(enum_column(e.TaskKind), default=e.TaskKind.FREE)
+    title: Mapped[str] = mapped_column(String(300))
+    description: Mapped[str | None] = mapped_column(Text)
+    due_date: Mapped[date | None] = mapped_column(Date, index=True)
+    status: Mapped[e.TaskStatus] = mapped_column(enum_column(e.TaskStatus), default=e.TaskStatus.PENDING, index=True)
+    company_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("company.id"), index=True)
+    contact_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("contact.id"))
+    order_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orders.id"), index=True)
+    invoice_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("invoice.id"), index=True)
+    interaction_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("interaction.id"))  # the note it came from
+    created_by_agent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    closed_reason: Mapped[e.TaskCloseReason | None] = mapped_column(enum_column(e.TaskCloseReason))
+    dedupe_key: Mapped[str | None] = mapped_column(String(200))
+
+    company: Mapped[Optional["Company"]] = relationship(foreign_keys=[company_id], lazy="joined")
+    contact: Mapped[Optional["Contact"]] = relationship(foreign_keys=[contact_id], lazy="joined")
+
+    def __str__(self) -> str:
+        """Readable name shown in the interface."""
+        return self.title
+
+
+class CompanyFact(Base):
+    """One line of the "Lo que hay que saber" block of a company (preferences, delivery, payment...).
+
+    `topic` is free text: a company only has the topics that came up when talking to it. When a fact
+    changes, the old one is archived and points to the new one (`replaced_by_id`).
+    """
+
+    __tablename__ = "company_fact"
+    __table_args__ = (
+        Index("ix_company_fact_active", "company_id", postgresql_where=text("archived_at IS NULL AND deleted_at IS NULL")),
+    )
+
+    id: Mapped[uuid.UUID] = pk_column()
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("company.id"))
+    topic: Mapped[str] = mapped_column(String(100))
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    text: Mapped[str] = mapped_column(Text)
+    source_interaction_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("interaction.id"))
+    created_by_agent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    seen_at: Mapped[datetime | None] = mapped_column(DateTime)  # empty: shown as "nuevo"
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime)
+    replaced_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("company_fact.id"))
+
+    def __str__(self) -> str:
+        """Readable name shown in the interface."""
+        return f"{self.topic}: {self.text[:60]}"

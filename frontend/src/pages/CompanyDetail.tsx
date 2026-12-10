@@ -1,16 +1,18 @@
-import { ArrowLeft, Mail, MapPin, Pencil, Phone, Plus, Trash2 } from 'lucide-react'
+import { ArrowLeft, Bot, Mail, MapPin, Pencil, Phone, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import CompanyFacts from '@/components/CompanyFacts'
 import CompanyForm from '@/components/CompanyForm'
+import { CompanyTasks } from '@/components/Pendings'
 import DeleteButton from '@/components/DeleteButton'
 import ContactForm from '@/components/ContactForm'
 import InteractionForm from '@/components/InteractionForm'
 import InteractionItem from '@/components/InteractionItem'
 import OrderSection from '@/components/OrderSection'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Modal, Spinner } from '@/components/ui'
-import { deleteContact, useApiMutation, useCompany, useInteractions } from '@/lib/hooks'
+import { confirmReviewed, deleteContact, useApiMutation, useCompany, useInteractions } from '@/lib/hooks'
 import type { Contact } from '@/lib/types'
-import { formatDateTime, fullName } from '@/lib/utils'
+import { formatDate, formatDateTime, fullName } from '@/lib/utils'
 
 type Dialog = null | 'company' | 'interaction' | { contact?: Contact }
 
@@ -21,6 +23,7 @@ export default function CompanyDetailPage() {
   const interactions = useInteractions({ company_id: id })
   const [dialog, setDialog] = useState<Dialog>(null)
   const remove = useApiMutation(deleteContact)
+  const review = useApiMutation(({ kind, id }: { kind: 'companies' | 'contacts'; id: string }) => confirmReviewed(kind, id))
   if (isLoading) return <Spinner />
   if (error || !company) return <ErrorMessage error={error} />
   const close = () => setDialog(null)
@@ -36,7 +39,15 @@ export default function CompanyDetailPage() {
             {company.type.map((t) => <Badge key={t}>{t}</Badge>)}
             {company.customer_status && <Badge tone="green">{company.customer_status}</Badge>}
             {company.supplier_status && <Badge tone="yellow">Proveedor: {company.supplier_status}</Badge>}
+            {company.pending_review && <Badge tone="red">Por revisar</Badge>}
           </div>
+          {company.pending_review && (
+            <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-muted">
+              La creó el agente a partir de una nota de voz.
+              <Button variant="outline" className="min-h-9" loading={review.isPending}
+                onClick={() => review.mutate({ kind: 'companies', id: company.id })}>Confirmar datos</Button>
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => setDialog('company')}><Pencil className="size-4" /> Editar</Button>
@@ -44,6 +55,16 @@ export default function CompanyDetailPage() {
             confirmText={`¿Borrar «${company.name}»? También se ocultarán sus contactos, interacciones y pedidos. Si tiene facturas, no se podrá borrar.`} />
         </div>
       </div>
+
+      {company.agent_summary && (
+        <Card className="mb-4 flex flex-col gap-1 border-primary bg-primary-soft text-sm">
+          <p className="flex items-center gap-2 text-xs font-semibold uppercase text-muted">
+            <Bot className="size-4" /> Resumen
+            {company.agent_summary_at && <span className="font-normal normal-case">· actualizado el {formatDate(company.agent_summary_at)}</span>}
+          </p>
+          <p className="text-base">{company.agent_summary}</p>
+        </Card>
+      )}
 
       <Card className="mb-6 flex flex-col gap-2 text-sm">
         {company.phone && <a href={`tel:${company.phone}`} className="flex items-center gap-2"><Phone className="size-4" /> {company.phone}</a>}
@@ -86,7 +107,12 @@ export default function CompanyDetailPage() {
             {company.contacts.map((c) => (
               <Card key={c.id} className="flex items-start justify-between gap-2">
                 <div className="text-sm">
-                  <p className="font-semibold"><Link to={`/crm/contactos/${c.id}`} className="hover:underline">{fullName(c.first_name, c.last_name)}</Link> {c.is_primary && <Badge tone="yellow">Principal</Badge>}</p>
+                  <p className="font-semibold"><Link to={`/crm/contactos/${c.id}`} className="hover:underline">{fullName(c.first_name, c.last_name)}</Link> {c.is_primary && <Badge tone="yellow">Principal</Badge>}{' '}
+                    {c.pending_review && (
+                      <button className="align-middle" title="Confirmar contacto" onClick={() => review.mutate({ kind: 'contacts', id: c.id })}>
+                        <Badge tone="red">Por revisar ✓</Badge>
+                      </button>
+                    )}</p>
                   {c.position && <p className="text-muted">{c.position}</p>}
                   {c.phone && <a href={`tel:${c.phone}`} className="block">{c.phone}</a>}
                   {c.email && <a href={`mailto:${c.email}`} className="block">{c.email}</a>}
@@ -102,8 +128,11 @@ export default function CompanyDetailPage() {
             ))}
           </div>
         )}
-        <ErrorMessage error={remove.error} />
+        <ErrorMessage error={remove.error ?? review.error} />
       </section>
+
+      <CompanyFacts key={`facts-${company.id}`} companyId={company.id} />
+      <CompanyTasks companyId={company.id} />
 
       <OrderSection key={company.id} companyId={company.id} />
 

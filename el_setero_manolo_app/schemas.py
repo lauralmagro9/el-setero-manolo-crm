@@ -137,6 +137,9 @@ class CompanyOut(ORMModel):
     description: str | None
     payment_terms_days: int | None = None
     preferred_payment_method: e.PaymentMethod | None = None
+    pending_review: bool = False
+    agent_summary: str | None = None
+    agent_summary_at: datetime | None = None
     primary_contact: PrimaryContactOut | None
 
 
@@ -219,6 +222,7 @@ class ContactOut(ORMModel):
     tax_id: str | None
     billing_address: str | None
     summary: str | None
+    pending_review: bool = False
     company: CompanyRef | None
 
 
@@ -312,6 +316,10 @@ class InteractionOut(ORMModel):
     source: e.InteractionSource
     transcript: str | None
     processing_status: e.ProcessingStatus
+    is_incident: bool = False
+    # Question of the notes agent ({"question", "options"}) and the user's answer
+    agent_question: dict | None = None
+    agent_answer: str | None = None
     created_by: str | None
     company: CompanyRef | None
     contact: ContactRef | None
@@ -1181,3 +1189,183 @@ class StockAgentRunOut(BaseModel):
     """Result of a run of the stock agent."""
 
     alerts_created: int
+
+
+# ---------------------------------------------------------------------- Notes agent
+
+
+class NamedRef(BaseModel):
+    """A record referenced by id with its readable name."""
+
+    id: uuid.UUID
+    name: str | None = None
+
+
+class NoteToProcess(BaseModel):
+    """A voice note claimed by the notes agent: everything the agent reads before calling tools."""
+
+    execution_id: uuid.UUID
+    interaction_id: uuid.UUID
+    recorded_at: datetime
+    # Voice note: its transcript; interaction typed by hand: its summary and notes
+    transcript: str
+    source: str = "nota_de_voz"
+    # For an interaction typed by hand: type, direction and date as the user filled them in
+    typed_by_hand: dict | None = None
+    today: date
+    weekday: str
+    calendar: str
+    company: NamedRef | None = None
+    contact: NamedRef | None = None
+    # The agent's earlier question and the user's answer, when the note comes back after asking
+    question: dict | None = None
+    answer: str | None = None
+    # What earlier runs already did on this note (do not repeat it)
+    previous_actions: list[dict] = Field(default_factory=list)
+    dry_run: bool = False
+
+
+class NoteAgentClaimOut(BaseModel):
+    """Notes claimed for one run of the notes agent."""
+
+    released_stale: int
+    notes: list[NoteToProcess]
+
+
+class ToolSpecOut(BaseModel):
+    """A tool the notes agent can call."""
+
+    name: str
+    description: str
+    level: str
+    input_schema: dict
+
+
+class ToolCallIn(BaseModel):
+    """One tool call of the notes agent."""
+
+    input: dict = Field(default_factory=dict)
+    reasoning: str | None = None
+
+
+class NoteAgentFinishIn(BaseModel):
+    """The agent's summary of what it did with a note and what is left to decide."""
+
+    summary: str = Field(min_length=1)
+
+
+class NoteAgentReleaseIn(BaseModel):
+    """Why a run gives a note back without finishing it."""
+
+    reason: str | None = None
+
+
+class NoteAgentFinishOut(BaseModel):
+    """State of a note and its run once closed."""
+
+    interaction_id: uuid.UUID
+    processing_status: e.ProcessingStatus
+    execution_status: e.AgentStatus
+
+
+class NoteAnswerIn(BaseModel):
+    """The user's answer to the question the agent asked about a note."""
+
+    answer: str = Field(min_length=1)
+
+
+class TaskIn(BaseModel):
+    """A task typed by hand."""
+
+    title: str = Field(min_length=1, max_length=300)
+    description: str | None = None
+    due_date: date | None = None
+    company_id: uuid.UUID | None = None
+    contact_id: uuid.UUID | None = None
+    order_id: uuid.UUID | None = None
+    invoice_id: uuid.UUID | None = None
+
+
+class TaskOut(ORMModel):
+    """A task as returned by the API."""
+
+    id: uuid.UUID
+    kind: e.TaskKind
+    title: str
+    description: str | None
+    due_date: date | None
+    status: e.TaskStatus
+    company_id: uuid.UUID | None
+    contact_id: uuid.UUID | None
+    order_id: uuid.UUID | None
+    invoice_id: uuid.UUID | None
+    interaction_id: uuid.UUID | None
+    created_by_agent: bool
+    closed_at: datetime | None
+    closed_reason: e.TaskCloseReason | None
+    created_at: datetime
+    company: CompanyRef | None
+    contact: ContactRef | None
+
+
+class CompanyFactIn(BaseModel):
+    """A fact of "Lo que hay que saber" typed by hand."""
+
+    topic: str = Field(min_length=1, max_length=100)
+    text: str = Field(min_length=1)
+
+
+class CompanyFactUpdate(BaseModel):
+    """Manual change of a fact."""
+
+    topic: str | None = Field(default=None, min_length=1, max_length=100)
+    text: str | None = Field(default=None, min_length=1)
+
+
+class CompanyFactOut(ORMModel):
+    """A fact of "Lo que hay que saber" as returned by the API."""
+
+    id: uuid.UUID
+    company_id: uuid.UUID
+    topic: str
+    position: int
+    text: str
+    source_interaction_id: uuid.UUID | None
+    created_by_agent: bool
+    seen_at: datetime | None
+    archived_at: datetime | None
+    created_at: datetime
+
+
+class CompanyFactsOut(BaseModel):
+    """The facts of a company and the topics in use in the CRM (to suggest them)."""
+
+    facts: list[CompanyFactOut]
+    known_topics: list[str]
+
+
+class AgentProposalOut(ORMModel):
+    """An action the notes agent proposed, waiting for the user."""
+
+    id: uuid.UUID
+    interaction_id: uuid.UUID | None
+    tool: str
+    input: dict
+    reasoning: str | None
+    status: e.ProposalStatus
+    created_at: datetime
+    description: str = ""
+
+
+class AgentActionOut(ORMModel):
+    """One thing the notes agent did with a note."""
+
+    id: uuid.UUID
+    tool: str
+    input: dict
+    result: dict | None
+    reasoning: str | None
+    target_table: str | None
+    target_id: uuid.UUID | None
+    dry_run: bool
+    created_at: datetime

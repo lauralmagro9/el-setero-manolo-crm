@@ -1,5 +1,6 @@
 import { FilePen, TriangleAlert, X } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
+import Pendings from '@/components/Pendings'
 import { Button, Card, ErrorMessage, PageHeader, Spinner } from '@/components/ui'
 import { dismissFiscalAlert, useApiMutation, useDashboard, useFiscalAlerts, useSalesSummary } from '@/lib/hooks'
 import type { Dashboard, FiscalChangeAlert, FiscalData, SalesPeriod } from '@/lib/types'
@@ -117,6 +118,7 @@ export default function DashboardPage() {
     <>
       <PageHeader title="Inicio" />
       <FiscalAlerts />
+      <Pendings />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Sales title="Esta semana" period={data.week} />
         <Sales title="Este mes" period={data.month} />

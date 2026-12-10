@@ -6,6 +6,7 @@ import {
 } from '@/lib/hooks'
 import { ALERT_TYPE_LABELS, type Alert } from '@/lib/types'
 import { formatDate } from '@/lib/utils'
+import { QuestionAnswer } from './NoteAgentInfo'
 import OrderDraftForm from './OrderDraftForm'
 import OrderLinkForm from './OrderLinkForm'
 import { Badge, Button, Card, ErrorMessage, Modal, Spinner } from './ui'
@@ -94,6 +95,11 @@ export default function AlertList() {
                     <span className="text-xs text-muted">{formatDate(a.created_at)}</span>
                   </p>
                   <p>{a.message}</p>
+                  {a.type === 'nota_en_revision' && a.data?.question && a.interaction_id && (
+                    <div className="my-2">
+                      <QuestionAnswer interactionId={a.interaction_id} question={{ question: a.data.question, options: a.data.options ?? [] }} />
+                    </div>
+                  )}
                   <span className="flex flex-wrap gap-3">
                     {link && <Link to={link} className="text-primary underline">Ver</Link>}
                     {a.type === 'pedido_incompleto' && a.data?.draft_id && (

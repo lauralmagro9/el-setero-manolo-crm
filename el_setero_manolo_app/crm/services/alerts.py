@@ -103,3 +103,14 @@ def mark_read_by_key(session: Session, dedupe_key: str) -> None:
     if alert is not None and alert.read_at is None:
         alert.read_at = datetime.now()
         session.commit()
+
+
+def mark_read_for_interaction(session: Session, interaction_id: uuid.UUID, type: e.AlertType) -> int:
+    """Mark as read the unread alerts of `type` about one interaction; return how many."""
+    result = session.execute(
+        update(m.Alert)
+        .where(m.Alert.interaction_id == interaction_id, m.Alert.type == type, m.Alert.read_at.is_(None))
+        .values(read_at=datetime.now())
+    )
+    session.commit()
+    return result.rowcount
