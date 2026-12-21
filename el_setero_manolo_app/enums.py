@@ -134,11 +134,13 @@ FINAL_STATUSES = (InvoiceStatus.ISSUED, InvoiceStatus.VOIDED)
 
 
 class InvoiceType(StrEnum):
-    """Series an invoice belongs to (only VDA can be issued for now, see [invoicing] enabled_types)."""
+    """Series an invoice belongs to (those in [invoicing] enabled_types can be issued)."""
 
     VDA = "VDA"
     AGRARIAN = "Agrario"
     COMPANY = "Empresa"
+    # Invoices of truffles issued by the SL (see [invoicing.issuers.Trufa]): L-0001, 4 % VAT
+    TRUFFLE = "Trufa"
 
 
 class RectificationType(StrEnum):
@@ -280,3 +282,28 @@ class ArticleStatus(StrEnum):
     DRAFT = "borrador"
     FINISHED = "terminado"
     PUBLISHED = "publicado"
+
+
+class CommunicationChannel(StrEnum):
+    """Channel through which a contact wants to receive the regular updates."""
+
+    WHATSAPP = "whatsapp"
+    EMAIL = "correo"
+
+
+class PreferenceStatus(StrEnum):
+    """Whether a contact receives the regular updates through a channel."""
+
+    ACTIVE = "activa"
+    PAUSED = "pausada"
+    UNSUBSCRIBED = "baja"  # kept (not deleted) as proof that they asked to stop
+
+
+class ConsentSource(StrEnum):
+    """How a contact agreed to receive the regular updates."""
+
+    VERBAL = "verbal"
+    WHATSAPP = "whatsapp"
+    EMAIL = "correo"
+    FORM = "formulario"
+    OTHER = "otro"

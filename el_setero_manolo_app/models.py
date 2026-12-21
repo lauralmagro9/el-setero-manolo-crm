@@ -185,6 +185,43 @@ class Contact(Base):
         return f"{self.first_name} {self.last_name or ''} ({company})".replace("  ", " ")
 
 
+class CommunicationPreference(Base):
+    """How, from when and about what a contact wants to receive the regular updates of what there is.
+
+    One row per contact and channel. `interests` holds product families ([inventory] product_families);
+    empty means every family. A contact that unsubscribes keeps the row with status 'baja'.
+    """
+
+    __tablename__ = "communication_preference"
+    __table_args__ = (
+        Index(
+            "uq_communication_preference_contact_channel", "contact_id", "channel",
+            unique=True, postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = pk_column()
+    contact_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("contact.id"), index=True)
+    channel: Mapped[e.CommunicationChannel] = mapped_column(enum_column(e.CommunicationChannel))
+    interests: Mapped[list[str]] = mapped_column(JSON, default=list, server_default=text("'[]'"))
+    starts_on: Mapped[date | None] = mapped_column(Date)  # empty: from now on
+    frequency: Mapped[str] = mapped_column(String(30))  # a key of [communications.frequencies]
+    status: Mapped[e.PreferenceStatus] = mapped_column(
+        enum_column(e.PreferenceStatus), default=e.PreferenceStatus.ACTIVE
+    )
+    consent_at: Mapped[date | None] = mapped_column(Date)
+    consent_source: Mapped[e.ConsentSource | None] = mapped_column(enum_column(e.ConsentSource))
+    notes: Mapped[str | None] = mapped_column(Text)
+    source_interaction_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("interaction.id"))
+    created_by_agent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+    contact: Mapped["Contact"] = relationship(foreign_keys=[contact_id], lazy="joined")
+
+    def __str__(self) -> str:
+        """Readable name shown in the interface."""
+        return f"{self.contact} · {self.channel} · {self.status}"
+
+
 # Status columns whose changes are recorded in status_change
 STATUS_FIELDS = ("customer_status", "supplier_status")
 
@@ -370,6 +407,8 @@ class Product(Base):
     name: Mapped[str] = mapped_column(String(200))
     species: Mapped[str | None] = mapped_column(String(200))
     format: Mapped[e.ProductFormat] = mapped_column(enum_column(e.ProductFormat))
+    # Group a customer can be interested in (setas, trufa...): one of [inventory] product_families
+    family: Mapped[str | None] = mapped_column(String(50), index=True)
     description: Mapped[str | None] = mapped_column(Text)
     base_unit: Mapped[str] = mapped_column(String(20), default=settings.inventory.default_unit)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -646,6 +685,10 @@ class Invoice(Base):
         secondary="invoice_source", primaryjoin="Invoice.id == InvoiceSource.source_id",
         secondaryjoin="Invoice.id == InvoiceSource.receipt_id", viewonly=True,
     )
+    # Delivery notes this invoice groups (see DeliveryNote)
+    delivery_notes: Mapped[list["DeliveryNote"]] = relationship(
+        back_populates="invoice", order_by="DeliveryNote.delivery_date"
+    )
 
     def __str__(self) -> str:
         """Readable name shown in the interface."""
@@ -705,6 +748,61 @@ class InvoiceItem(Base):
 
     invoice: Mapped[Invoice] = relationship(back_populates="items")
     order_item: Mapped[Optional["OrderItem"]] = relationship(foreign_keys=[order_item_id], lazy="joined")
+
+    def __str__(self) -> str:
+        """Readable name shown in the interface."""
+        return f"{self.description} × {self.quantity}"
+
+
+class DeliveryNote(Base):
+    """Goods handed over to a company before invoicing them ("hoja de entrega").
+
+    It has no number and no VAT and does not count as a sale. Several of the same company and series
+    are invoiced together later: the invoice they get is `invoice_id` (none while pending). Voiding that
+    invoice leaves them pending again.
+    """
+
+    __tablename__ = "delivery_note"
+
+    id: Mapped[uuid.UUID] = pk_column()
+    invoice_type: Mapped[e.InvoiceType] = mapped_column(enum_column(e.InvoiceType))  # series that invoices it
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("company.id"), index=True)
+    invoice_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("invoice.id"), index=True)
+    delivery_date: Mapped[date] = mapped_column(Date)
+    # Copy of the company billing data as delivered
+    customer_name: Mapped[str | None] = mapped_column(String(200))
+    customer_tax_id: Mapped[str | None] = mapped_column(String(30))
+    customer_address: Mapped[str | None] = mapped_column(String(300))
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    items: Mapped[list["DeliveryNoteItem"]] = relationship(
+        back_populates="delivery_note", order_by="DeliveryNoteItem.position"
+    )
+    company: Mapped["Company"] = relationship(foreign_keys=[company_id], lazy="joined")
+    invoice: Mapped[Optional[Invoice]] = relationship(back_populates="delivery_notes")
+
+    def __str__(self) -> str:
+        """Readable name shown in the interface."""
+        return f"Hoja de entrega {self.delivery_date} · {self.customer_name}"
+
+
+class DeliveryNoteItem(Base):
+    """One line of a delivery note; its price is the one without VAT that the invoice will use."""
+
+    __tablename__ = "delivery_note_item"
+
+    id: Mapped[uuid.UUID] = pk_column()
+    delivery_note_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("delivery_note.id"), index=True)
+    product_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("product.id"))
+    position: Mapped[int] = mapped_column(default=0)
+    product_name: Mapped[str | None] = mapped_column(String(200))  # copy, as delivered
+    species: Mapped[str | None] = mapped_column(String(200))  # copy, as delivered
+    description: Mapped[str] = mapped_column(Text)
+    quantity: Mapped[Decimal] = mapped_column(QTY)
+    unit: Mapped[str] = mapped_column(String(20))
+    unit_price: Mapped[Decimal] = mapped_column(MONEY)  # sin IVA
+
+    delivery_note: Mapped[DeliveryNote] = relationship(back_populates="items")
 
     def __str__(self) -> str:
         """Readable name shown in the interface."""

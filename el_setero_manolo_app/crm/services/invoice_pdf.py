@@ -1,4 +1,4 @@
-"""PDFs of an invoice and of its traceability document, laid out like the El Setero template."""
+"""PDFs of an invoice, of its traceability document and of a delivery note, laid out like the El Setero template."""
 
 import io
 from datetime import date
@@ -15,7 +15,8 @@ from ... import enums as e
 from ... import models as m
 from ...config import PROJECT_ROOT, settings
 from ...utils import (
-    format_money, format_quantity, format_sale_code, stored_invoice_amounts, strip_sale_code,
+    calculate_invoice_amounts, format_money, format_quantity, format_sale_code, series_settings,
+    stored_invoice_amounts, strip_sale_code,
 )
 from .invoice_lines import chain_root, current_lines, differences_of, replaced_documents
 
@@ -87,19 +88,21 @@ def _date(value: date | None) -> str:
     return value.strftime("%d/%m/%Y") if value else ""
 
 
-def _header(title: str, references: list[str], st: dict) -> list:
-    """Logo and document numbers (one per line) on top, then the title."""
+def _header(title: str, references: list[str], st: dict, logo_file: str | None = None) -> list:
+    """Logo (`logo_file`, else the issuer's one) and document numbers (one per line) on top, then the title."""
     width = _frame_width()
-    logo_path = PROJECT_ROOT / settings.issuer.logo_file
-    logo = Image(str(logo_path), width=3 * cm, height=3 * cm, kind="proportional") if logo_path.is_file() else ""
+    logo_file = settings.issuer.logo_file if logo_file is None else logo_file
+    logo_path = PROJECT_ROOT / logo_file if logo_file else None
+    logo = (Image(str(logo_path), width=3 * cm, height=3 * cm, kind="proportional")
+            if logo_path and logo_path.is_file() else "")
     header = Table([[logo, Paragraph("<br/>".join(escape(r) for r in references), st["number"])]],
                    colWidths=[width * 0.35, width * 0.65], hAlign="LEFT")
     header.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (0, 0), 0)]))
     return [header, Spacer(1, 1.2 * cm), Paragraph(escape(title), st["title"]), Spacer(1, 0.8 * cm)]
 
 
-def _parties(invoice: m.Invoice, left: list, st: dict) -> list:
-    """Seller block (`left`, empty entries skipped) beside the buyer's data."""
+def _parties(invoice: m.Invoice | m.DeliveryNote, left: list, st: dict) -> list:
+    """Seller block (`left`, empty entries skipped) beside the buyer's data copied in the document."""
     width = _frame_width()
     right = [
         _labelled("Cliente", invoice.customer_name, st),
@@ -134,10 +137,23 @@ def _build(story: list, title: str) -> bytes:
     return buffer.getvalue()
 
 
+def _own_issuer_block(own, issue_date: str, operation_date: str, st: dict) -> list:
+    """Seller block of a series issued by another company ([invoicing.issuers]): name, tax id, address, registry."""
+    return [
+        Paragraph(escape(own.name), st["bold"]),
+        _labelled(own.tax_id_label, own.tax_id, st),
+        _labelled(own.address_label, own.address, st),
+        _labelled(own.registry_label, own.registry, st),
+        _labelled("Fecha de expedición", issue_date, st),
+        _labelled("Fecha de operación", operation_date, st),
+    ]
+
+
 def render_invoice_pdf(invoice: m.Invoice) -> bytes:
     """Return the PDF of `invoice`, built only from what is stored in it (a historical copy)."""
     st = _styles()
     issuer = settings.issuer
+    own = series_settings(settings.invoicing, "issuers", invoice.invoice_type.value)
     vat_rate = Decimal(str(invoice.items[0].tax_rate)) if invoice.items else Decimal(str(settings.invoicing.vat_rate))
     totals_ = stored_invoice_amounts(invoice, vat_rate)
     amounts, base, vat, total = totals_.line_amounts, totals_.taxable_base, totals_.vat_amount, totals_.total
@@ -150,9 +166,11 @@ def render_invoice_pdf(invoice: m.Invoice) -> bytes:
         title = settings.invoicing.reagp.title
     original = invoice.rectified_invoice
     if original is not None:
-        title = settings.invoicing.rectification.title
+        rectification = (series_settings(settings.invoicing.rectification, "types", invoice.invoice_type.value)
+                         or settings.invoicing.rectification)
+        title = rectification.title
         if invoice.rectification_type == e.RectificationType.DIFFERENCES:
-            title = settings.invoicing.rectification.differences_title
+            title = rectification.differences_title
     tax_id = strip_sale_code(issuer.tax_id, issuer.sale_code_prefix) if reagp else issuer.tax_id
     issue_date = _date(invoice.issue_date)
     references = [f"Nº: {invoice.invoice_number or ''}"]
@@ -160,7 +178,7 @@ def render_invoice_pdf(invoice: m.Invoice) -> bytes:
         # By substitution it rectifies the whole chain: the original and its rectifications by differences
         rectified = replaced_documents(invoice) or [original]
         references.append("Rectifica al Nº: " + ", ".join(d.invoice_number or "" for d in rectified))
-    story = _header(title, references, st)
+    story = _header(title, references, st, own.logo_file if own is not None else None)
     if invoice.status == e.InvoiceStatus.VOIDED:
         story += [Paragraph(escape(f"DOCUMENTO ANULADO: {invoice.void_reason or ''}"), st["bold"]), Spacer(1, 0.4 * cm)]
     # A REAGP receipt goes straight to the name, with the holder's own address and the place of operation
@@ -169,13 +187,14 @@ def render_invoice_pdf(invoice: m.Invoice) -> bytes:
                else _labelled(issuer.address_label, issuer.address, st))
     place = (_labelled(settings.invoicing.reagp.operation_place_label,
                        settings.invoicing.reagp.operation_place, st) if reagp else None)
-    story += _parties(invoice, [
+    operation_date = _date(invoice.operation_date) or issue_date
+    story += _parties(invoice, _own_issuer_block(own, issue_date, operation_date, st) if own is not None else [
         holder,
         Paragraph(escape(issuer.name), st["bold"]),
         _labelled("NIF", tax_id, st) if reagp else Paragraph(escape(_sale_code()), st["bold"]),
         address,
         _labelled("Fecha de expedición", issue_date, st),
-        _labelled("Fecha de operación", _date(invoice.operation_date) or issue_date, st),
+        _labelled("Fecha de operación", operation_date, st),
         place,
     ], st)
 
@@ -287,3 +306,66 @@ def render_traceability_pdf(invoice: m.Invoice) -> bytes:
         ])
     story.append(_grid(rows, [width * f for f in (0.28, 0.24, 0.31, 0.17)]))
     return _build(story, f"Trazabilidad {invoice.traceability_number or ''}")
+
+
+def _delivery_issuer_block(invoice_type: e.InvoiceType, delivery_date: str, st: dict) -> list:
+    """Seller block of a delivery note: the company of its series ([invoicing.issuers]), else the holder."""
+    own = series_settings(settings.invoicing, "issuers", invoice_type.value)
+    if own is not None:
+        return [
+            Paragraph(escape(own.name), st["bold"]),
+            _labelled(own.tax_id_label, own.tax_id, st),
+            _labelled(own.address_label, own.address, st),
+            _labelled(own.registry_label, own.registry, st),
+            _labelled("Fecha de entrega", delivery_date, st),
+        ]
+    issuer = settings.issuer
+    return [
+        Paragraph(escape(issuer.name), st["bold"]),
+        _labelled("NIF", issuer.tax_id, st),
+        _labelled(issuer.address_label, issuer.address, st),
+        _labelled("Fecha de entrega", delivery_date, st),
+    ]
+
+
+def render_delivery_note_pdf(note: m.DeliveryNote) -> bytes:
+    """Return the PDF of a delivery note: like the invoice of its series, but with no number and no VAT."""
+    st = _styles()
+    cfg = settings.invoicing.delivery_notes
+    own = series_settings(settings.invoicing, "issuers", note.invoice_type.value)
+    width = _frame_width()
+    amounts = calculate_invoice_amounts(
+        [(Decimal(item.quantity), Decimal(item.unit_price)) for item in note.items], Decimal("0"), Decimal("0"), Decimal("0"),
+    )
+    delivery_date = _date(note.delivery_date)
+    story = _header(cfg.title, [], st, own.logo_file if own is not None else None)
+    story += _parties(note, _delivery_issuer_block(note.invoice_type, delivery_date, st), st)
+
+    cell, head = st["cell"], st["head"]
+    rows = [[Paragraph(t, head) for t in ("PRODUCTO", "DESCRIPCIÓN", "PRECIO<br/>UNIDAD", "CANTIDAD", "PRECIO TOTAL")]]
+    for item, amount in zip(note.items, amounts.line_amounts):
+        rows.append([
+            Paragraph(escape(item.product_name or ""), cell),
+            Paragraph(escape(item.description), cell),
+            Paragraph(f"{format_money(item.unit_price)}/{escape(item.unit)}", cell),
+            Paragraph(f"{format_quantity(item.quantity)} {escape(item.unit)}", cell),
+            Paragraph(format_money(amount), cell),
+        ])
+    story += [_grid(rows, [width * f for f in (0.20, 0.32, 0.17, 0.14, 0.17)]), Spacer(1, 0.6 * cm)]
+    totals = Table(
+        [[Paragraph("Total", st["total"]), Paragraph(escape(format_money(amounts.total)), st["total"])]],
+        colWidths=[width * 0.75, width * 0.25], hAlign="LEFT",
+    )
+    totals.setStyle(TableStyle([("LINEABOVE", (0, 0), (-1, 0), 0.5, LINE)]))
+    story.append(totals)
+    if cfg.legend:
+        story += [Spacer(1, 0.8 * cm), Paragraph(escape(cfg.legend), st["base"])]
+    if note.notes:
+        story += [Spacer(1, 0.8 * cm), Paragraph(escape(note.notes), st["base"])]
+    return _build(story, f"{cfg.title} {delivery_date}")
+
+
+def delivery_note_filename(note: m.DeliveryNote) -> str:
+    """File name of the PDF of a delivery note (they have no number: date and customer tell them apart)."""
+    customer = "".join(c if c.isascii() and c.isalnum() else "-" for c in (note.customer_name or ""))[:40].strip("-")
+    return f"Hoja-entrega-{note.delivery_date.isoformat()}-{customer}.pdf"

@@ -1,5 +1,7 @@
 """Tests for the endpoints the user reviews the notes agent with: tasks, facts, proposals, actions and review marks."""
 
+from datetime import date
+
 from el_setero_manolo_app import models as m
 from el_setero_manolo_app.crm.services import company_facts as facts_svc
 from el_setero_manolo_app.crm.services import tasks as tasks_svc
@@ -32,6 +34,14 @@ class TestTasksApi:
     def test_2_task_needs_a_subject(self, client):
         """A task tied to nothing is refused."""
         assert client.post("/api/tasks", json={"title": "Suelta"}).status_code == 422
+
+    def test_3_list_up_to_a_day(self, client, session):
+        """due_until leaves out the tasks due after that day."""
+        company = make_company(session)
+        tasks_svc.create_task(session, title="Esta semana", company_id=company.id, due_date=date(2026, 12, 23))
+        tasks_svc.create_task(session, title="Más adelante", company_id=company.id, due_date=date(2027, 1, 5))
+        listed = client.get("/api/tasks", params={"due_until": "2026-12-27"}).json()
+        assert [t["title"] for t in listed["items"]] == ["Esta semana"]
 
 
 class TestFactsApi:

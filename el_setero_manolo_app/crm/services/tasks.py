@@ -10,7 +10,7 @@ import logging
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -45,10 +45,14 @@ def list_tasks(
     company_id: uuid.UUID | None = None,
     order_id: uuid.UUID | None = None,
     invoice_id: uuid.UUID | None = None,
+    due_until: date | None = None,
     page: int = 1,
     page_size: int = 25,
 ):
-    """Return (tasks, total) matching the filters: overdue and dated first, then undated, oldest first."""
+    """Return (tasks, total) matching the filters: overdue and dated first, then undated, oldest first.
+
+    `due_until` hides the tasks due after that day; undated tasks are always kept.
+    """
     query = select(m.Task).order_by(m.Task.due_date.asc().nulls_last(), m.Task.created_at, m.Task.id)
     if status:
         query = query.where(m.Task.status == status)
@@ -58,6 +62,8 @@ def list_tasks(
         query = query.where(m.Task.order_id == order_id)
     if invoice_id:
         query = query.where(m.Task.invoice_id == invoice_id)
+    if due_until:
+        query = query.where(or_(m.Task.due_date.is_(None), m.Task.due_date <= due_until))
     return paginate(session, query, page, page_size)
 
 

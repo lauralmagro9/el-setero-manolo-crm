@@ -2,8 +2,9 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useEffect, useState } from 'react'
 import { api, apiBlob, qs } from './api'
 import type {
-  AgentAction, AgentProposal, CompanyFact, CompanyFacts, FiscalChangeAlert, Task,
-  Alert, Analytics, Article, ArticleStatus, Company, CompanyDetail, Contact, ContactSection, ConvertPayload, CustomerStatus, Dashboard, Interaction, Invoice,
+  AgentAction, AgentProposal, CommunicationOptions, CommunicationPreference, CompanyFact, CompanyFacts, FiscalChangeAlert, Task,
+  Alert, Analytics, Article, ArticleStatus, Company, CompanyDetail, Contact, ContactSection, ConvertPayload, CustomerStatus, Dashboard, DeliveryNote,
+  DeliveryNotePayload, Interaction, Invoice,
   InvoiceConfig, InvoicePayload, InvoiceTotals, InvoiceType, Order, OrderAgentRun, OrderDraft, Page, PaymentPayload, PipelineCard, PreviewLinePayload, Product, Receivables, RectifyPayload, SalesSummary, VoiceMemo,
 } from './types'
 
@@ -262,6 +263,29 @@ export const downloadInvoicePdf = (invoice: Invoice) =>
 export const downloadTraceabilityPdf = (invoice: Invoice) =>
   downloadFile(`/invoices/${invoice.id}/traceability`, `Trazabilidad-${invoice.traceability_number}.pdf`)
 
+export interface DeliveryNoteFilters { company_id?: string; pending?: string; page?: number; page_size?: number }
+
+/** Delivery notes, newest first; `pending: 'true'` only those not invoiced yet. */
+export function useDeliveryNotes(filters: DeliveryNoteFilters) {
+  return useQuery({
+    queryKey: ['delivery-notes', filters],
+    queryFn: () => api<Page<DeliveryNote>>(`/delivery-notes${qs({ ...filters })}`),
+    placeholderData: keepPreviousData,
+  })
+}
+
+export const createDeliveryNote = (data: DeliveryNotePayload) =>
+  api<DeliveryNote>('/delivery-notes', { method: 'POST', json: data })
+
+/** Issue one invoice for pending delivery notes of the same company. */
+export const invoiceDeliveryNotes = (data: { delivery_note_ids: string[]; issue_date?: string | null; notes?: string | null }) =>
+  api<Invoice>('/delivery-notes/invoice', { method: 'POST', json: data })
+
+export const deleteDeliveryNote = (id: string) => api<void>(`/delivery-notes/${id}`, { method: 'DELETE' })
+
+export const downloadDeliveryNotePdf = (note: DeliveryNote) =>
+  downloadFile(`/delivery-notes/${note.id}/pdf`, `Hoja-entrega-${note.delivery_date}.pdf`)
+
 /** City, province and country found in an address (all null when it cannot be resolved). */
 export const parseAddress = (q: string) =>
   api<{ city: string | null; region: string | null; country: string | null }>(`/geocoding/address?q=${encodeURIComponent(q)}`)
@@ -362,7 +386,7 @@ export const discardOrderDraft = (id: string) => api<OrderDraft>(`/order-drafts/
 
 // ------------------------------------------------------------------ notes agent: tasks, facts, proposals
 
-export interface TaskFilters { company_id?: string; order_id?: string; status?: string }
+export interface TaskFilters { company_id?: string; order_id?: string; status?: string; due_until?: string }
 
 /** Tasks (pending ones by default), overdue and dated first. */
 export function useTasks(filters: TaskFilters = {}) {
@@ -416,3 +440,29 @@ export const answerNoteQuestion = (interactionId: string, answer: string) =>
 /** Mark a company or contact created by the notes agent as checked. */
 export const confirmReviewed = (kind: 'companies' | 'contacts', id: string) =>
   api<void>(`/${kind}/${id}/reviewed`, { method: 'POST' })
+
+
+// ------------------------------------------------------------------ communication preferences
+
+/** Families, frequencies and consent rule configured for the preferences (they rarely change). */
+export function useCommunicationOptions() {
+  return useQuery({
+    queryKey: ['communication-options'],
+    queryFn: () => api<CommunicationOptions>('/communication-options'),
+    staleTime: Infinity,
+  })
+}
+
+/** The communication preferences of a contact. */
+export function useCommunicationPreferences(contactId: string | undefined) {
+  return useQuery({
+    queryKey: ['communication-preferences', contactId],
+    queryFn: () => api<CommunicationPreference[]>(`/contacts/${contactId}/communication-preferences`),
+    enabled: !!contactId,
+  })
+}
+
+export const saveCommunicationPreference = (contactId: string, id: string | undefined, data: Record<string, unknown>) =>
+  id
+    ? api<CommunicationPreference>(`/communication-preferences/${id}`, { method: 'PATCH', json: data })
+    : api<CommunicationPreference>(`/contacts/${contactId}/communication-preferences`, { method: 'POST', json: data })

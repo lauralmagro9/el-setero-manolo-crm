@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from el_setero_manolo_app.config import settings
-from el_setero_manolo_app.utils import request_with_retry
+from el_setero_manolo_app.utils import check_allowed, request_with_retry
 
 from tests.utils.scripted_client import make_client
 
@@ -39,3 +39,16 @@ class TestRequestWithRetry:
         assert request_with_retry(settings, client, "GET", "http://api/x").status_code == 500
         assert len(calls) == 1
         assert no_retry_wait == []
+
+
+class TestCheckAllowed:
+    """Tests for check_allowed."""
+
+    def test_0_returns_the_configured_spelling(self):
+        """The match ignores case and surrounding spaces and returns the option as written."""
+        assert check_allowed("  setas ", ["Setas", "Trufa"], "Familia") == "Setas"
+
+    def test_1_unknown_value_names_the_options(self):
+        """An unknown value raises ValueError listing the options."""
+        with pytest.raises(ValueError, match="Setas, Trufa"):
+            check_allowed("Frutas", ["Setas", "Trufa"], "Familia")

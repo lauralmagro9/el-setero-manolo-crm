@@ -9,11 +9,12 @@ import CompanyForm from '@/components/CompanyForm'
 import ContactPicker from '@/components/ContactPicker'
 import { Button, Card, ErrorMessage, Field, Input, Modal, PageHeader, Select, Spinner, Textarea } from '@/components/ui'
 import {
-  createInvoice, downloadInvoicePdf, downloadTraceabilityPdf, previewInvoice, resendInvoice, useApiMutation, useCompanies, useCompany,
-  useInvoiceConfig, useInvoiceTotals, useProducts,
+  createDeliveryNote, createInvoice, downloadDeliveryNotePdf, downloadInvoicePdf, downloadTraceabilityPdf, previewInvoice, resendInvoice, useApiMutation,
+  useCompanies, useCompany, useInvoiceConfig, useInvoiceTotals, useProducts,
 } from '@/lib/hooks'
 import {
-  BUYER_TYPES, INVOICE_TYPES, type BuyerType, type Company, type Invoice, type InvoicePayload, type InvoiceTotals, type NewCompanyPayload, type Order,
+  BUYER_TYPES, INVOICE_TYPES, type BuyerType, type Company, type DeliveryNote, type DeliveryNotePayload, type Invoice, type InvoicePayload, type InvoiceTotals,
+  type InvoiceType, type NewCompanyPayload, type Order,
 } from '@/lib/types'
 import { blankToNull, cn, formatDate, todayInput } from '@/lib/utils'
 
@@ -60,15 +61,23 @@ const COMPANY_KEYS = Object.keys(companyShape(false)) as (keyof CompanyValues)[]
 const hasBilling = (c: Company) => !!(c.billing_name && c.billing_address && c.tax_id)
 const pct = (rate: number | string) => `${Math.round(Number(rate) * 10000) / 100}%`
 /** Name of a kind of receipt, as shown on the second screen and in the review. */
-const receiptLabel = (reagp: boolean, buyer: BuyerType, traceability: boolean) => (reagp
-  ? `Recibo REAGP ${traceability ? 'con' : 'sin'} trazabilidad`
-  : `Recibo VDA${buyer === 'empresa' ? ' · Empresa' : ''}`)
+const receiptLabel = (reagp: boolean, buyer: BuyerType, traceability: boolean, type: InvoiceType = 'VDA') => (type === 'Trufa'
+  ? 'Factura Trufa'
+  : reagp
+    ? `Recibo REAGP ${traceability ? 'con' : 'sin'} trazabilidad`
+    : `Recibo VDA${buyer === 'empresa' ? ' · Empresa' : ''}`)
+/** Kinds offered on the first screen: the VDA receipts, and the truffle invoice when its series is enabled. */
+type Kind = 'vda' | 'reagp' | 'trufa'
+const KIND_LABELS: Record<Kind, string> = { vda: 'Recibo VDA', reagp: 'Recibo REAGP', trufa: 'Factura Trufa' }
 const choice = (selected: boolean) => cn('min-h-11 flex-1 rounded-lg border px-3 text-sm font-medium',
   selected ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card')
 
-/** Base, VAT, REAGP compensation, IRPF withholding and total: only the lines that apply. */
-function TotalsBreakdown({ totals, emphasis }: { totals?: InvoiceTotals | null; emphasis?: boolean }) {
+/** Base, VAT, REAGP compensation, IRPF withholding and total: only the lines that apply (`noVat`: only the base). */
+function TotalsBreakdown({ totals, emphasis, noVat }: { totals?: InvoiceTotals | null; emphasis?: boolean; noVat?: boolean }) {
   const show = (v?: string) => (totals ? eur(v ?? 0) : '—')
+  if (noVat) {
+    return <p className={cn('flex justify-between', emphasis && 'text-base font-bold')}><span>Total (sin IVA)</span><b>{show(totals?.taxable_base)}</b></p>
+  }
   const withVat = Number(totals?.vat_rate ?? 0) > 0
   const reagp = Number(totals?.compensation_rate ?? 0) > 0
   const detailed = withVat || reagp
@@ -110,6 +119,35 @@ function toPayload(v: Values): InvoicePayload {
       quantity: String(num(l.quantity)), ...linePrice(v.reagp, String(num(l.unit_price))),
     })),
   }
+}
+
+/** A delivery note with the same customer, date, notes and lines (prices without VAT) as the form. */
+const toDeliveryPayload = (p: InvoicePayload): DeliveryNotePayload => ({
+  invoice_type: p.invoice_type, delivery_date: p.issue_date, company_id: p.company_id, new_company: p.new_company, notes: p.notes,
+  lines: p.lines.map((l) => ({ product_id: l.product_id, description: l.description, unit: l.unit, quantity: l.quantity, unit_price: l.unit_price ?? '0' })),
+})
+
+/** Result of saving a delivery note: customer, date, total and the PDF. */
+function DeliveredResult({ note, onNew }: { note: DeliveryNote; onNew: () => void }) {
+  const [downloadError, setDownloadError] = useState<unknown>(null)
+  return (
+    <Card className="mx-auto flex max-w-xl flex-col gap-4">
+      <div className="flex items-center gap-3">
+        <CheckCircle2 className="size-8 text-primary" />
+        <div>
+          <p className="text-xl font-bold">Hoja de entrega del {formatDate(note.delivery_date)}</p>
+          <p className="text-sm text-muted">{note.customer_name} · {eur(note.total)} sin IVA</p>
+        </div>
+      </div>
+      <p className="text-sm text-muted">Queda pendiente de facturar: desde «Hojas de entrega» se juntan las de la empresa en una factura.</p>
+      <ErrorMessage error={downloadError} />
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={() => downloadDeliveryNotePdf(note).catch(setDownloadError)}><Download className="size-4" /> Descargar PDF</Button>
+        <Button variant="outline" onClick={onNew}>Nuevo documento</Button>
+        <Link to="/crm/facturas/hojas-entrega"><Button variant="ghost">Ver hojas de entrega</Button></Link>
+      </div>
+    </Card>
+  )
 }
 
 /** Result of issuing an invoice: number, email status and the PDF. */
@@ -161,6 +199,9 @@ export default function NewInvoicePage() {
   const [reviewing, setReviewing] = useState<InvoicePayload | null>(null)
   const [reviewTotals, setReviewTotals] = useState<InvoiceTotals | null>(null)
   const [issued, setIssued] = useState<Invoice | null>(null)
+  const [delivered, setDelivered] = useState<DeliveryNote | null>(null)
+  // A delivery note instead of an invoice: no number and no VAT (truffle series)
+  const [deliveryNote, setDeliveryNote] = useState(false)
   // Set when coming from the "Crear factura" button of an order: its customer and lines are filled in
   const order = (useLocation().state as { order?: Order } | null)?.order
   const navigate = useNavigate()
@@ -169,9 +210,10 @@ export default function NewInvoicePage() {
   const picked = selected ?? orderCompany.data ?? null
   const [editingBilling, setEditingBilling] = useState(false)
   // First screen: choose the receipt (`kind`, then its option); second screen (`chosen`): its data
-  const [kind, setKind] = useState<'vda' | 'reagp' | null>(null)
+  const [kind, setKind] = useState<Kind | null>(null)
   const [chosen, setChosen] = useState(false)
   const issue = useApiMutation((data: InvoicePayload) => createInvoice(data))
+  const deliver = useApiMutation((data: InvoicePayload) => createDeliveryNote(toDeliveryPayload(data)))
 
   const defaults = (from?: Order): Values => ({
     ...companyDefaults(), customer_status: 'Cliente', mode: 'existing', company_id: from?.company_id ?? '',
@@ -219,7 +261,11 @@ export default function NewInvoicePage() {
   }
 
   /** Keep the chosen kind of receipt and go to its data screen. */
-  function choose(next: { reagp: boolean; buyer: BuyerType; traceability?: boolean }) {
+  function choose(next: { reagp: boolean; buyer: BuyerType; traceability?: boolean; type?: InvoiceType; delivery?: boolean }) {
+    const type = next.type ?? 'VDA'
+    setDeliveryNote(next.delivery ?? false)
+    const nextRate = Number(config.data?.vat_rates?.[type] ?? config.data?.vat_rate ?? 0.1)
+    setValue('invoice_type', type)
     setValue('reagp', next.reagp)
     setValue('buyer_type', next.buyer)
     setValue('traceability', next.traceability ?? false)
@@ -227,7 +273,7 @@ export default function NewInvoicePage() {
     order?.items.forEach((item, i) => {
       if (item.agreed_unit_price_after_tax && form.getValues(`lines.${i}.order_item_id`) === item.id) {
         const agreed = Number(item.agreed_unit_price_after_tax)
-        setValue(`lines.${i}.unit_price`, String(Math.round((next.reagp ? agreed : agreed / (1 + rate)) * 10000) / 10000))
+        setValue(`lines.${i}.unit_price`, String(Math.round((next.reagp ? agreed : agreed / (1 + nextRate)) * 10000) / 10000))
       }
     })
     setChosen(true)
@@ -240,11 +286,22 @@ export default function NewInvoicePage() {
     setReviewTotals(await previewInvoice(payload.lines, payload.invoice_type, payload.reagp).catch(() => null))
   }
 
+  const startOver = () => {
+    navigate('/crm/facturas/nueva', { replace: true }); reset(defaults()); setPicked(null); setIssued(null); setDelivered(null); setKind(null); setChosen(false)
+  }
   if (issued) {
     return (
       <>
         <PageHeader title="Factura emitida" />
-        <Result invoice={issued} onNew={() => { navigate('/crm/facturas/nueva', { replace: true }); reset(defaults()); setPicked(null); setIssued(null); setKind(null); setChosen(false) }} />
+        <Result invoice={issued} onNew={startOver} />
+      </>
+    )
+  }
+  if (delivered) {
+    return (
+      <>
+        <PageHeader title="Hoja de entrega guardada" />
+        <DeliveredResult note={delivered} onNew={startOver} />
       </>
     )
   }
@@ -268,22 +325,50 @@ export default function NewInvoicePage() {
       { label: 'Con trazabilidad', hint: 'Recibo y documento de trazabilidad', pick: () => choose({ reagp: true, buyer: 'empresa', traceability: true }) },
       { label: 'Sin trazabilidad', hint: 'Solo el recibo', pick: () => choose({ reagp: true, buyer: 'empresa' }) },
     ]
-    const kinds = order && !order.company_id ? ['vda' as const] : (['vda', 'reagp'] as const)
-    const pickKind = (k: 'vda' | 'reagp') => (k === 'vda' ? choose({ reagp: false, buyer: 'particular' }) : setKind(k))
+    const truffle = config.data?.enabled_types.includes('Trufa') ?? false
+    const kinds: Kind[] = order && !order.company_id ? ['vda'] : ['vda', 'reagp', ...(truffle ? ['trufa' as const] : [])]
+    // The sale of an order is invoiced straight away: delivery notes are only for new sales
+    const truffleNotes = !order && (config.data?.delivery_note_types.includes('Trufa') ?? false)
+    const pickKind = (k: Kind) => {
+      if (k === 'vda') choose({ reagp: false, buyer: 'particular' })
+      else if (k === 'trufa' && !truffleNotes) choose({ reagp: false, buyer: 'empresa', type: 'Trufa' })
+      else setKind(k)
+    }
+    const truffleOptions = [
+      { label: 'Hoja de entrega', hint: 'Sin número y sin IVA. Se factura después, junto con otras de la empresa', pick: () => choose({ reagp: false, buyer: 'empresa', type: 'Trufa', delivery: true }) },
+      { label: 'Factura', hint: `Factura L con IVA del ${pct(config.data?.vat_rates?.Trufa ?? 0)}`, pick: () => choose({ reagp: false, buyer: 'empresa', type: 'Trufa' }) },
+    ]
     return (
       <>
         <PageHeader title="Nueva factura" actions={<Link to="/crm/facturas"><Button variant="ghost">Volver a facturas</Button></Link>} />
         {orderBanner}
         <Card className="mx-auto flex w-full max-w-xl flex-col gap-4">
-          <h2 className="font-semibold">1. Tipo de recibo</h2>
+          <h2 className="font-semibold">1. Tipo de documento</h2>
           <div className="flex gap-2">
             {kinds.map((k) => (
               <button type="button" key={k} aria-pressed={kind === k} onClick={() => pickKind(k)} className={choice(kind === k)}>
-                {k === 'vda' ? 'Recibo VDA' : 'Recibo REAGP'}
+                {KIND_LABELS[k]}
               </button>
             ))}
           </div>
           <p className="text-xs text-muted">El recibo VDA se emite como particular; los datos fiscales de la empresa se añaden al pasarlo a Recibo REAGP.</p>
+          {kinds.includes('trufa') && <p className="text-xs text-muted">La factura Trufa se emite a una empresa, con IVA del {pct(config.data?.vat_rates?.Trufa ?? 0)}.</p>}
+          {kind === 'trufa' && (
+            <>
+              <h2 className="font-semibold">2. ¿Hoja de entrega o factura?</h2>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {truffleOptions.map((o) => (
+                  <button type="button" key={o.label} onClick={o.pick} className="flex min-h-16 flex-col rounded-lg border border-border bg-card px-3 py-2 text-left hover:border-primary">
+                    <span className="font-medium">{o.label}</span>
+                    <span className="text-xs text-muted">{o.hint}</span>
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-muted">
+                Para facturar hojas de entrega ya guardadas, ve a <Link to="/crm/facturas/hojas-entrega" className="underline">Hojas de entrega</Link>.
+              </p>
+            </>
+          )}
           {kind === 'reagp' && (
             <>
               <h2 className="font-semibold">2. ¿Con trazabilidad?</h2>
@@ -309,9 +394,10 @@ export default function NewInvoicePage() {
       <form onSubmit={handleSubmit(review)} className="flex flex-col gap-6">
         <Card className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-semibold">{receiptLabel(reagp, buyerType, traceability)}</h2>
+            <h2 className="font-semibold">{deliveryNote ? 'Hoja de entrega · Trufa' : receiptLabel(reagp, buyerType, traceability, invoiceType)}</h2>
             <Button type="button" variant="ghost" className="min-h-9" onClick={() => setChosen(false)}>Cambiar tipo</Button>
           </div>
+          {deliveryNote && <p className="text-xs text-muted">Sin número y sin IVA. El IVA se añade al facturarla.</p>}
           {reagp && (
             <p className="text-xs text-muted">
               Se suma la compensación del {pct(config.data?.compensation_rate ?? 0.12)} y se resta la retención de IRPF del {pct(config.data?.withholding_rate ?? 0.02)}.
@@ -321,10 +407,10 @@ export default function NewInvoicePage() {
         </Card>
 
         <Card className="flex flex-col gap-3">
-          <h2 className="font-semibold">Fechas</h2>
+          <h2 className="font-semibold">{deliveryNote ? 'Fecha' : 'Fechas'}</h2>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Fecha de expedición *" error={errors.issue_date?.message}><Input type="date" {...register('issue_date')} /></Field>
-            <Field label="Fecha de operación *" error={errors.operation_date?.message}><Input type="date" {...register('operation_date')} /></Field>
+            <Field label={deliveryNote ? 'Fecha de entrega *' : 'Fecha de expedición *'} error={errors.issue_date?.message}><Input type="date" {...register('issue_date')} /></Field>
+            {!deliveryNote && <Field label="Fecha de operación *" error={errors.operation_date?.message}><Input type="date" {...register('operation_date')} /></Field>}
           </div>
         </Card>
 
@@ -416,10 +502,10 @@ export default function NewInvoicePage() {
                     {products.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </Select>
                 </Field>
-                <Field label="Descripción en la factura *" error={errors.lines?.[i]?.description?.message}><Input {...register(`lines.${i}.description`)} /></Field>
+                <Field label={deliveryNote ? 'Descripción *' : 'Descripción en la factura *'} error={errors.lines?.[i]?.description?.message}><Input {...register(`lines.${i}.description`)} /></Field>
                 <Field label="Cantidad *" error={errors.lines?.[i]?.quantity?.message}><Input inputMode="decimal" {...register(`lines.${i}.quantity`)} /></Field>
                 <Field label="Unidad *" error={errors.lines?.[i]?.unit?.message}><Input list="units" {...register(`lines.${i}.unit`)} /></Field>
-                <Field label={reagp ? 'Precio final por unidad (lo que paga el cliente) *' : withVat ? 'Precio por unidad (sin IVA) *' : 'Precio por unidad *'}
+                <Field label={reagp ? 'Precio final por unidad (lo que paga el cliente) *' : withVat || deliveryNote ? 'Precio por unidad (sin IVA) *' : 'Precio por unidad *'}
                   error={errors.lines?.[i]?.unit_price?.message}>
                   <Input inputMode="decimal" placeholder="0,00" readOnly={!!agreedLine(i)} {...register(`lines.${i}.unit_price`)} />
                   {reagp && nonNegative(lines[i]?.unit_price ?? '') && (
@@ -434,7 +520,7 @@ export default function NewInvoicePage() {
                   )}
                 </Field>
                 <div className="flex items-end justify-between">
-                  <span className="text-sm">{withVat ? 'Total sin IVA' : reagp ? 'Base' : 'Total'}: <b>{lineAmount(i)}</b></span>
+                  <span className="text-sm">{withVat && !deliveryNote ? 'Total sin IVA' : reagp ? 'Base' : 'Total'}: <b>{lineAmount(i)}</b></span>
                   {fields.length > 1 && (
                     <button type="button" aria-label="Quitar línea" onClick={() => remove(i)} className="rounded-lg p-2 hover:bg-primary-soft"><Trash2 className="size-5" /></button>
                   )}
@@ -446,13 +532,13 @@ export default function NewInvoicePage() {
           <Button type="button" variant="outline" onClick={() => append({ ...emptyLine })}><Plus className="size-4" /> Añadir línea</Button>
 
           <div className="ml-auto w-full max-w-xs rounded-lg bg-primary-soft p-3 text-sm" aria-live="polite">
-            <TotalsBreakdown totals={liveTotals} />
+            <TotalsBreakdown totals={liveTotals} noVat={deliveryNote} />
           </div>
 
-          <Field label="Notas (aparecen en la factura)"><Textarea {...register('notes')} /></Field>
+          <Field label={`Notas (aparecen en la ${deliveryNote ? 'hoja de entrega' : 'factura'})`}><Textarea {...register('notes')} /></Field>
         </Card>
 
-        <Button type="submit" className="self-end" disabled={!!pending}>Revisar factura</Button>
+        <Button type="submit" className="self-end" disabled={!!pending}>{deliveryNote ? 'Revisar hoja de entrega' : 'Revisar factura'}</Button>
       </form>
 
       {editingBilling && picked && (
@@ -462,9 +548,11 @@ export default function NewInvoicePage() {
       )}
 
       {reviewing && (
-        <Modal title="Revisa la factura" onClose={() => setReviewing(null)}>
+        <Modal title={deliveryNote ? 'Revisa la hoja de entrega' : 'Revisa la factura'} onClose={() => setReviewing(null)}>
           <div className="flex flex-col gap-4 text-sm">
-            <p><b>{receiptLabel(!!reviewing.reagp, reviewing.buyer_type ?? 'empresa', !!reviewing.traceability)}</b> · Expedición {reviewing.issue_date} · Operación {reviewing.operation_date}</p>
+            {deliveryNote
+              ? <p><b>Hoja de entrega · Trufa</b> · Entrega {reviewing.issue_date} · Sin número y sin IVA</p>
+              : <p><b>{receiptLabel(!!reviewing.reagp, reviewing.buyer_type ?? 'empresa', !!reviewing.traceability, reviewing.invoice_type)}</b> · Expedición {reviewing.issue_date} · Operación {reviewing.operation_date}</p>}
             {reviewing.buyer_type === 'empresa' ? (
               <div>
                 <p className="font-semibold">{billing.name}</p>
@@ -487,16 +575,23 @@ export default function NewInvoicePage() {
             </table>
             {reviewTotals ? (
               <div className="ml-auto w-72">
-                <TotalsBreakdown totals={reviewTotals} emphasis />
+                <TotalsBreakdown totals={reviewTotals} emphasis noVat={deliveryNote} />
               </div>
             ) : <Spinner />}
-            <ErrorMessage error={issue.error} />
+            <ErrorMessage error={deliveryNote ? deliver.error : issue.error} />
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setReviewing(null)}>Volver a editar</Button>
-              <Button loading={issue.isPending} disabled={!reviewTotals}
-                onClick={() => issue.mutate(reviewing, { onSuccess: (inv) => { setReviewing(null); setIssued(inv) } })}>
-                Confirmar y generar
-              </Button>
+              {deliveryNote ? (
+                <Button loading={deliver.isPending} disabled={!reviewTotals}
+                  onClick={() => deliver.mutate(reviewing, { onSuccess: (note) => { setReviewing(null); setDelivered(note) } })}>
+                  Confirmar y guardar
+                </Button>
+              ) : (
+                <Button loading={issue.isPending} disabled={!reviewTotals}
+                  onClick={() => issue.mutate(reviewing, { onSuccess: (inv) => { setReviewing(null); setIssued(inv) } })}>
+                  Confirmar y generar
+                </Button>
+              )}
             </div>
           </div>
         </Modal>

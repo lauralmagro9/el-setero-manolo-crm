@@ -16,6 +16,7 @@ import InteractionsPage from './pages/Interactions'
 import InvoicesPage from './pages/Invoices'
 import NewInvoicePage from './pages/NewInvoice'
 import InvoiceDetailPage from './pages/InvoiceDetail'
+import DeliveryNotesPage from './pages/DeliveryNotes'
 import ReceivablesPage from './pages/Receivables'
 import AnalyticsPage from './pages/Analytics'
 import LoginPage from './pages/Login'
@@ -54,6 +55,7 @@ export default function App() {
         <Route path="interacciones" element={<InteractionsPage />} />
         <Route path="facturas" element={<InvoicesPage />} />
         <Route path="facturas/nueva" element={<NewInvoicePage />} />
+        <Route path="facturas/hojas-entrega" element={<DeliveryNotesPage />} />
         <Route path="facturas/:id" element={<InvoiceDetailPage />} />
         <Route path="cobros" element={<ReceivablesPage />} />
         <Route path="analisis" element={<AnalyticsPage />} />

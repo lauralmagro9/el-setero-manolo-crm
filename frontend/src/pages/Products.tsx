@@ -33,7 +33,7 @@ export default function ProductsPage() {
           <div className="hidden overflow-hidden rounded-xl border border-border bg-card md:block">
             <table className="w-full text-left text-sm">
               <thead className="bg-primary-soft text-muted">
-                <tr><th className="p-3">Nombre</th><th className="p-3">Especie</th><th className="p-3">Formato</th><th className="p-3">Unidad</th><th className="p-3">IVA</th><th className="p-3">Margen objetivo</th><th className="p-3">Estado</th></tr>
+                <tr><th className="p-3">Nombre</th><th className="p-3">Especie</th><th className="p-3">Formato</th><th className="p-3">Familia</th><th className="p-3">Unidad</th><th className="p-3">IVA</th><th className="p-3">Margen objetivo</th><th className="p-3">Estado</th></tr>
               </thead>
               <tbody>
                 {data?.map((p) => (
@@ -41,6 +41,7 @@ export default function ProductsPage() {
                     <td className="p-3 font-medium">{p.name}</td>
                     <td className="p-3 italic">{p.species}</td>
                     <td className="p-3">{p.format}</td>
+                    <td className="p-3">{p.family}</td>
                     <td className="p-3">{p.base_unit}</td>
                     <td className="p-3">{pct(p.tax_rate)}</td>
                     <td className="p-3">{pct(p.target_net_margin)}</td>
@@ -56,7 +57,7 @@ export default function ProductsPage() {
               <button key={p.id} type="button" onClick={() => setDialog({ product: p })} className="text-left">
                 <Card className="flex flex-col gap-1">
                   <span className="font-semibold">{p.name}</span>
-                  <span className="text-sm text-muted">{[p.species, p.format, p.base_unit].filter(Boolean).join(' · ')}</span>
+                  <span className="text-sm text-muted">{[p.species, p.format, p.family, p.base_unit].filter(Boolean).join(' · ')}</span>
                   <span className="text-sm">IVA {pct(p.tax_rate)} · Margen {pct(p.target_net_margin)}</span>
                   {!p.is_active && <div><Badge>Inactivo</Badge></div>}
                 </Card>

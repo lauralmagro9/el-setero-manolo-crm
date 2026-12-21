@@ -1,6 +1,7 @@
 import { ArrowLeft, Mail, Pencil, Phone, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import CommunicationPreferences from '@/components/CommunicationPreferences'
 import ContactForm from '@/components/ContactForm'
 import InteractionForm from '@/components/InteractionForm'
 import InteractionItem from '@/components/InteractionItem'
@@ -46,6 +47,8 @@ export default function ContactDetailPage() {
         {contact.email && <a href={`mailto:${contact.email}`} className="flex items-center gap-2"><Mail className="size-4" /> {contact.email}</a>}
         {contact.summary && <p className="whitespace-pre-wrap">{contact.summary}</p>}
       </Card>
+
+      <CommunicationPreferences key={`com-${contact.id}`} contact={contact} />
 
       <OrderSection key={contact.id} contactId={contact.id} />
 

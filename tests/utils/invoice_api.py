@@ -65,3 +65,18 @@ def rectify(client, invoice, lines, reason="Precio mal puesto", **extra):
 def final_line(product, quantity="10", final_price="20"):
     """Return a line of `quantity` kg of `product` at `final_price` EUR/kg paid by the customer (REAGP receipts)."""
     return {**kg_line(product, quantity), "unit_price": None, "final_unit_price": final_price}
+
+
+def deliver(client, company, product, quantity="10", unit_price="20", **overrides):
+    """Save a truffle delivery note to `company` of `quantity` kg at `unit_price` EUR/kg; return its body."""
+    data = {"invoice_type": "Trufa", "company_id": str(company.id), "lines": [kg_line(product, quantity, unit_price)]}
+    data.update(overrides)
+    response = client.post("/api/delivery-notes", json=data)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def invoice_notes(client, delivery_notes, **extra):
+    """Invoice `delivery_notes` (API bodies) together; return the response."""
+    ids = [note["id"] for note in delivery_notes]
+    return client.post("/api/delivery-notes/invoice", json={"delivery_note_ids": ids, **extra})

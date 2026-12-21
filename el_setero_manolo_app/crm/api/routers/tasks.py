@@ -1,6 +1,7 @@
 """Endpoints of tasks (the "Pendientes" of the home panel and of each company)."""
 
 import uuid
+from datetime import date
 
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
@@ -18,11 +19,12 @@ def list_tasks(
     status: e.TaskStatus | None = e.TaskStatus.PENDING,
     company_id: uuid.UUID | None = None,
     order_id: uuid.UUID | None = None,
+    due_until: date | None = None,
     paging: PageParams = Depends(),
     db: Session = Depends(get_db),
 ):
-    """List tasks (pending ones by default): dated first, by due date."""
-    items, total = svc.list_tasks(db, status=status, company_id=company_id, order_id=order_id,
+    """List tasks (pending ones by default): dated first, by due date; `due_until` hides later ones."""
+    items, total = svc.list_tasks(db, status=status, company_id=company_id, order_id=order_id, due_until=due_until,
                                   page=paging.page, page_size=paging.page_size)
     return s.Page(items=items, total=total, page=paging.page, page_size=paging.page_size)
 

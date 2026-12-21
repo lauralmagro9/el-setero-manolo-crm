@@ -16,7 +16,7 @@ from ...audit import current_actor
 from ...config import settings
 from ...utils import (
     CENT, PRICE_STEP, InvoiceAmounts, base_prices_for_total, calculate_invoice_amounts, final_amount, format_money,
-    paginate, series_letters, stored_invoice_amounts, total_factor,
+    paginate, series_letters, series_settings, stored_invoice_amounts, total_factor,
 )
 from . import deletion
 from . import payments as payments_svc
@@ -63,7 +63,14 @@ def get_config() -> s.InvoiceConfig:
         withholding_rate=withholding,
         weight_unit=settings.invoicing.reagp.weight_unit,
         email_enabled=settings.email.enabled,
+        delivery_note_types=delivery_note_types(),
     )
+
+
+def delivery_note_types() -> list[e.InvoiceType]:
+    """Series that can be issued and whose sales can go first on a delivery note ([invoicing.delivery_notes])."""
+    types = settings.invoicing.delivery_notes.types
+    return [t for t in e.InvoiceType if t.value in types and t.value in settings.invoicing.enabled_types]
 
 
 def _totals_out(amounts: InvoiceAmounts, vat: Decimal, compensation: Decimal, withholding: Decimal) -> s.InvoiceTotals:
@@ -238,8 +245,16 @@ def to_out(invoice: m.Invoice, with_history: bool = False) -> s.InvoiceOut:
     return out
 
 
-def _check_issuer(reagp: bool) -> None:
-    """Refuse to issue invoices while the seller's data is not configured."""
+def check_issuer(reagp: bool, invoice_type: e.InvoiceType = e.InvoiceType.VDA) -> None:
+    """Refuse to issue invoices while the seller's data is not configured.
+
+    A series issued by another company ([invoicing.issuers]) needs that company's name and tax id.
+    """
+    own = series_settings(settings.invoicing, "issuers", invoice_type.value)
+    if own is not None:
+        if not own.name or not own.tax_id:
+            raise ConfigurationError(f"Faltan los datos del emisor de la serie {invoice_type.value} ([invoicing.issuers])")
+        return
     if not settings.issuer.name or not settings.issuer.tax_id:
         raise ConfigurationError("Faltan los datos del emisor (ISSUER_NAME e ISSUER_TAX_ID en .env)")
     if reagp and not settings.issuer.home_address:
@@ -257,9 +272,7 @@ def _company_series_key(session: Session, company: m.Company) -> str:
         # Plain SQL on purpose: deleted companies keep their number, it is never reused
         number = session.execute(text("SELECT COALESCE(MAX(receipt_series), 0) + 1 FROM company")).scalar_one()
         # Letters starting with the reserved prefix (R, RR...) belong to the rectifying series of the customers
-        while reagp.skip_letter_prefix and series_letters(number, reagp.company_letters).startswith(
-            reagp.skip_letter_prefix
-        ):
+        while series_letters(number, reagp.company_letters).startswith(tuple(reagp.skip_letter_prefixes)):
             number += 1
         company.receipt_series = number
         session.flush()
@@ -275,11 +288,13 @@ def _next_number(
     With `series_key` (a company's REAGP series) the numbering is independent of the general one,
     never restarts (one counter for all years) and follows [invoicing.reagp] number_format.
     Other keyed series (e.g. the rectifying one) pass their own `number_format` and `yearly=True`.
+    The general series of a type in [invoicing] continuous_types never restarts either.
 
     The counter row is locked until the surrounding transaction ends, so concurrent invoices
     never get the same number and a rolled-back invoice does not leave a gap.
     """
-    yearly = not series_key if yearly is None else yearly
+    if yearly is None:
+        yearly = not series_key and invoice_type.value not in settings.invoicing.as_dict().get("continuous_types", [])
     sequence = session.execute(
         text(
             "INSERT INTO invoice_counter (invoice_type, series_key, fiscal_year, last_number, created_at, modified_at, created_by) "
@@ -304,10 +319,10 @@ def _resolve_company(session: Session, data: s.InvoiceCreate) -> m.Company | Non
     """Return the company to invoice: the chosen one, a new one from `new_company`, or none (individual)."""
     if data.buyer_type == e.BuyerType.INDIVIDUAL:
         return None
-    return _billing_company(session, data.company_id, data.new_company)
+    return billing_company(session, data.company_id, data.new_company)
 
 
-def _billing_company(
+def billing_company(
     session: Session, company_id: uuid.UUID | None, new: s.NewInvoiceCompany | None
 ) -> m.Company:
     """Return an existing company with complete billing data, or create `new`."""
@@ -435,17 +450,21 @@ def _link_order(
     invoice.order_created = False
 
 
-def create_invoice(session: Session, data: s.InvoiceCreate, created_by: str | None) -> m.Invoice:
+def create_invoice(
+    session: Session, data: s.InvoiceCreate, created_by: str | None,
+    delivery_notes: list[m.DeliveryNote] | None = None,
+) -> m.Invoice:
     """Validate, number and save an invoice with its lines and its order (one transaction).
 
-    The order is a new one, unless `data.order_id` names an existing order.
+    The order is a new one, unless `data.order_id` names an existing order. `delivery_notes` are the
+    ones the invoice groups: they are linked to it in the same transaction.
 
     The company's billing data is copied into the invoice so later edits to the company do not
     alter it. Emailing is a separate step (`send_invoice`) so a mail failure never loses the invoice.
     """
     if data.invoice_type.value not in settings.invoicing.enabled_types:
         raise InvalidReferenceError(f"El tipo de factura {data.invoice_type.value} no está disponible todavía")
-    _check_issuer(data.reagp)
+    check_issuer(data.reagp, data.invoice_type)
     if data.contact_id:
         get_contact(session, data.contact_id)
     products = {}
@@ -494,6 +513,8 @@ def create_invoice(session: Session, data: s.InvoiceCreate, created_by: str | No
         else:
             invoice.order = _build_order(invoice, data.contact_id, finals)
         session.add(invoice)
+        for note in delivery_notes or []:
+            note.invoice = invoice
         session.commit()
     except Exception:
         session.rollback()
@@ -858,7 +879,7 @@ def convert_to_reagp(session: Session, data: s.InvoiceConvertIn, created_by: str
     document's number as the traceability number. The document is kept with status "convertido" (it
     no longer counts as a sale) and its payments move to the receipt.
     """
-    _check_issuer(True)
+    check_issuer(True)
     try:
         source = _lock(session, [data.source_id])[0]
         if not is_convertible(source):
@@ -867,7 +888,7 @@ def convert_to_reagp(session: Session, data: s.InvoiceConvertIn, created_by: str
             )
         if source.company_id and (data.new_company or data.company_id not in (None, source.company_id)):
             raise InvalidReferenceError("El recibo debe ser para la misma empresa que el documento")
-        company = _billing_company(session, source.company_id or data.company_id, data.new_company)
+        company = billing_company(session, source.company_id or data.company_id, data.new_company)
         issue_date = data.issue_date or date.today()
         # The sale was really to the company: its order says so too
         if source.order is not None and source.order.company_id is None:
@@ -987,6 +1008,7 @@ def void_invoice(session: Session, invoice_id: uuid.UUID, reason: str) -> m.Invo
     Voiding a REAGP receipt gives its traceability documents back their "emitida" status. Voiding a
     rectifying document voids the traceability document it issued (the one it rectified is covered
     again) and, by substitution, gives the original back (with its rectifications by differences).
+    The delivery notes it grouped are pending again, so they can be invoiced once more.
     A document with payments cannot be voided until they are removed (the money would be left
     nowhere), nor one followed by a later rectification by differences in its chain. Its order is
     cancelled when no other document that counts uses it (`_cancel_orphan_order`).
@@ -1006,6 +1028,8 @@ def void_invoice(session: Session, invoice_id: uuid.UUID, reason: str) -> m.Invo
         invoice.status = e.InvoiceStatus.VOIDED
         invoice.void_reason = reason
         invoice.voided_at = now
+        for note in list(invoice.delivery_notes):
+            note.invoice = None
         if original is None:
             for source in invoice.sources:
                 if source.status == e.InvoiceStatus.CONVERTED:
@@ -1083,9 +1107,16 @@ def _rectification_number(session: Session, original: m.Invoice, year: int) -> t
     """Return (series key, sequence, number) of a rectifying document.
 
     Documents of a company use its own series (RA-0001 for the company A, never restarts); tickets to
-    individuals the general yearly one (R2026-0001).
+    individuals the general yearly one (R2026-0001). A series listed in [invoicing.rectification.types]
+    has a single rectifying series of its own (LR-0001, never restarts).
     """
     cfg = settings.invoicing.rectification
+    own = series_settings(cfg, "types", original.invoice_type.value)
+    if own is not None:
+        sequence, number = _next_number(
+            session, original.invoice_type, year, own.series_key, number_format=own.number_format, yearly=False,
+        )
+        return own.series_key, sequence, number
     if original.company is None:
         sequence, number = _next_number(
             session, original.invoice_type, year, cfg.series_key, number_format=cfg.number_format, yearly=True,

@@ -69,6 +69,17 @@ class TestCreateTask:
         assert [t.title for t in items] == ["Pronto", "Tarde", "Sin fecha"]
         assert total == 3
 
+    def test_5_due_until_hides_later_tasks(self, session):
+        """With due_until, tasks due later are hidden; overdue, same-day and undated ones are kept."""
+        company = make_company(session)
+        tasks_svc.create_task(session, title="Sin fecha", company_id=company.id)
+        tasks_svc.create_task(session, title="Vencida", company_id=company.id, due_date=date(2026, 12, 1))
+        tasks_svc.create_task(session, title="Domingo", company_id=company.id, due_date=date(2026, 12, 27))
+        tasks_svc.create_task(session, title="Siguiente", company_id=company.id, due_date=date(2026, 12, 28))
+        items, total = tasks_svc.list_tasks(session, due_until=date(2026, 12, 27))
+        assert [t.title for t in items] == ["Vencida", "Domingo", "Sin fecha"]
+        assert total == 3
+
 
 class TestInvoiceTask:
     """Tests for the "crear_factura" task created when an order is delivered and closed when it is invoiced."""

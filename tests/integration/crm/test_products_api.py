@@ -65,3 +65,23 @@ class TestProducts:
     def test_7_requires_authentication(self, anonymous_client):
         """No token, no products."""
         assert anonymous_client.get("/api/products").status_code == 401
+
+
+class TestProductFamily:
+    """Tests for the family of a product."""
+
+    def test_0_family_is_written_as_configured(self, client):
+        """A known family is stored with the spelling of [inventory] product_families."""
+        response = client.post("/api/products", json={**NEW_PRODUCT, "family": "setas"})
+        assert response.status_code == 201 and response.json()["family"] == "Setas"
+
+    def test_1_unknown_family_is_refused(self, client, session):
+        """A family that is not configured is a 422, on create and on update."""
+        assert client.post("/api/products", json={**NEW_PRODUCT, "family": "Frutas"}).status_code == 422
+        product = make_product(session, "Boletus")
+        assert client.patch(f"/api/products/{product.id}", json={"family": "Frutas"}).status_code == 422
+
+    def test_2_family_can_be_removed(self, client, session):
+        """Sending an empty or null family leaves the product without family."""
+        product = make_product(session, "Boletus", family="Setas")
+        assert client.patch(f"/api/products/{product.id}", json={"family": ""}).json()["family"] is None

@@ -194,6 +194,12 @@ def format_sale_code(tax_id: str, prefix: str, separator: str) -> str:
     return tax_id if nif == tax_id else f"{prefix}{separator}{nif}"
 
 
+def series_settings(section: Section, table: str, invoice_type: str) -> Section | None:
+    """Return the settings of one series in `section.<table>.<invoice_type>`, or None when it has none."""
+    value = section.as_dict().get(table, {}).get(invoice_type)
+    return Section(value) if isinstance(value, dict) else None
+
+
 def series_letters(number: int, alphabet: str) -> str:
     """Return the letters of the n-th series (from 1): A..Z, then AA, BB..ZZ, then AAA..."""
     repeats, index = divmod(number - 1, len(alphabet))
@@ -276,3 +282,12 @@ def fetch_all_pages(
         if not body["items"] or len(items) >= body["total"]:
             return items
         page += 1
+
+
+def check_allowed(value: str, allowed: Iterable[str], what: str) -> str:
+    """Return `value` written as in `allowed` (case ignored), or raise ValueError naming the options."""
+    options = list(allowed)
+    match = next((option for option in options if option.lower() == value.strip().lower()), None)
+    if match is None:
+        raise ValueError(f"{what} «{value}» no está entre las opciones: {', '.join(options)}")
+    return match

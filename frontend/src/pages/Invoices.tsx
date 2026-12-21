@@ -1,4 +1,4 @@
-import { Download, Plus, Search, Wallet } from 'lucide-react'
+import { Download, Plus, Search, Truck, Wallet } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import ContactPicker from '@/components/ContactPicker'
@@ -172,6 +172,7 @@ function Row({ invoice, asRow = false }: { invoice: Invoice; asRow?: boolean }) 
 export default function InvoicesPage() {
   const [filters, setFilters] = useState({ search: '', email_status: '', convertible: '', page: 1 })
   const { data, isLoading, error } = useInvoices(filters)
+  const config = useInvoiceConfig()
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1
 
   return (
@@ -179,6 +180,9 @@ export default function InvoicesPage() {
       <PageHeader title="Facturas" actions={(
         <div className="flex flex-wrap gap-2">
           <Link to="/crm/cobros"><Button variant="outline"><Wallet className="size-4" /> Cobros pendientes</Button></Link>
+          {(config.data?.delivery_note_types.length ?? 0) > 0 && (
+            <Link to="/crm/facturas/hojas-entrega"><Button variant="outline"><Truck className="size-4" /> Hojas de entrega</Button></Link>
+          )}
           <Link to="/crm/facturas/nueva"><Button><Plus className="size-4" /> Nueva factura</Button></Link>
         </div>
       )} />

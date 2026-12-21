@@ -42,6 +42,14 @@ export function todayInput(): string {
   return nowLocalInput().slice(0, 10)
 }
 
+/** Sunday of the current week (weeks start on Monday) as YYYY-MM-DD, in local time. */
+export function endOfWeekInput(): string {
+  const day = new Date()
+  day.setDate(day.getDate() + ((7 - day.getDay()) % 7))
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`
+}
+
 const EURO = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' })
 
 /** An amount in euros the Spanish way (1.234,50 €), from the decimal strings the API returns. */

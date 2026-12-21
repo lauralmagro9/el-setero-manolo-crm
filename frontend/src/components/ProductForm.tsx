@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
-import { saveProduct, useApiMutation } from '@/lib/hooks'
+import { saveProduct, useApiMutation, useCommunicationOptions } from '@/lib/hooks'
 import { PRODUCT_FORMATS, type Product } from '@/lib/types'
 import { blankToNull } from '@/lib/utils'
 import DeleteButton from './DeleteButton'
@@ -13,6 +13,7 @@ const schema = z.object({
   name: z.string().trim().min(1, 'Obligatorio'),
   species: z.string(),
   format: z.enum(PRODUCT_FORMATS),
+  family: z.string(),
   description: z.string(),
   base_unit: z.string().trim().min(1, 'Obligatorio'),
   tax_percent: z.string().refine(percent, 'Entre 0 y 99,99'),
@@ -29,10 +30,11 @@ const toFraction = (percentText: string) => String(Math.round(Number(percentText
 /** Create (no `product`) or edit a product. */
 export default function ProductForm({ product, onDone }: { product?: Product; onDone: () => void }) {
   const mutation = useApiMutation((data: Partial<Product>) => saveProduct(product?.id, data))
+  const families = useCommunicationOptions().data?.families ?? []
   const { register, handleSubmit, formState: { errors } } = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: {
-      name: product?.name ?? '', species: product?.species ?? '', format: product?.format ?? 'Fresco',
+      name: product?.name ?? '', species: product?.species ?? '', format: product?.format ?? 'Fresco', family: product?.family ?? '',
       description: product?.description ?? '', base_unit: product?.base_unit ?? 'kg',
       tax_percent: product ? toPercent(product.tax_rate) : '10',
       margin_percent: product ? toPercent(product.target_net_margin) : '',
@@ -57,6 +59,12 @@ export default function ProductForm({ product, onDone }: { product?: Product; on
         <Field label="Especie"><Input placeholder="Boletus edulis" {...register('species')} /></Field>
         <Field label="Formato *">
           <Select {...register('format')}>{PRODUCT_FORMATS.map((f) => <option key={f}>{f}</option>)}</Select>
+        </Field>
+        <Field label="Familia">
+          <Select {...register('family')}>
+            <option value="">Sin familia</option>
+            {families.map((f) => <option key={f}>{f}</option>)}
+          </Select>
         </Field>
         <Field label="Unidad base *" error={errors.base_unit?.message}><Input {...register('base_unit')} /></Field>
         <Field label="IVA (%) *" error={errors.tax_percent?.message}><Input inputMode="decimal" {...register('tax_percent')} /></Field>

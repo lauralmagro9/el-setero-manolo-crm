@@ -6,7 +6,7 @@ import {
   applyProposal, completeTask, createTask, discardProposal, dismissTask, useApiMutation, useProposals, useTasks,
 } from '@/lib/hooks'
 import type { AgentProposal, Order, Task } from '@/lib/types'
-import { formatDate, fullName } from '@/lib/utils'
+import { endOfWeekInput, formatDate, fullName } from '@/lib/utils'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Input } from './ui'
 
 const today = () => new Date().toISOString().slice(0, 10)
@@ -129,9 +129,10 @@ export function CompanyTasks({ companyId }: { companyId: string }) {
   )
 }
 
-/** "Pendientes" of the home panel: what the agent proposes and the open tasks. Hidden when there is nothing. */
+/** "Pendientes" of the home panel: what the agent proposes and the open tasks up to the end of this week
+ * (overdue and undated ones included). Hidden when there is nothing. */
 export default function Pendings() {
-  const tasks = useTasks()
+  const tasks = useTasks({ due_until: endOfWeekInput() })
   const proposals = useProposals()
   const taskItems = tasks.data?.items ?? []
   const proposalItems = proposals.data ?? []
@@ -147,7 +148,7 @@ export default function Pendings() {
       )}
       {taskItems.length > 0 && (
         <div>
-          <p className="mb-2 text-xs font-semibold uppercase text-muted">Tareas</p>
+          <p className="mb-2 text-xs font-semibold uppercase text-muted">Tareas de esta semana</p>
           <ul className="flex flex-col gap-2">{taskItems.map((t) => <TaskRow key={t.id} task={t} showSubject />)}</ul>
         </div>
       )}

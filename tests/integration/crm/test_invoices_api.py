@@ -169,7 +169,7 @@ class TestCreateInvoice:
         product = make_product(session)
         assert client.post("/api/invoices", json=payload(product, invoice_type="Agrario")).status_code == 422
         config = client.get("/api/invoices/config").json()
-        assert config["enabled_types"] == ["VDA"] and float(config["vat_rate"]) == 0.10
+        assert config["enabled_types"] == ["VDA", "Trufa"] and float(config["vat_rate"]) == 0.10
         assert float(config["vat_rates"]["VDA"]) == 0 and float(config["vat_rates"]["Agrario"]) == 0.10
 
     def test_11_line_validation(self, client, session, issuer):
@@ -428,6 +428,91 @@ class TestReagpReceipt:
         product = make_product(session)
         response = client.post("/api/invoices", json=payload(product, lines=[line(product, unit_price=None)]))
         assert response.status_code == 422
+
+
+def truffle_request(company, product, **overrides):
+    """Return a valid request of a truffle invoice (series "Trufa") to an existing company."""
+    return {"invoice_type": "Trufa", "company_id": str(company.id), "lines": [line(product)], **overrides}
+
+
+class TestTruffleInvoice:
+    """Tests for the truffle invoices: issued by the SL, 4 % VAT, numbered L-0001."""
+
+    def test_0_has_four_percent_vat(self, client, session, issuer):
+        """10 kg at 20 EUR: base 200, VAT 8, total 208, no REAGP amounts."""
+        product, company = make_product(session), billed_company(session)
+        response = client.post("/api/invoices", json=truffle_request(company, product))
+        assert response.status_code == 201, response.text
+        totals = response.json()["totals"]
+        assert (totals["taxable_base"], totals["vat_amount"], totals["total"]) == ("200.00", "8.00", "208.00")
+        assert float(totals["vat_rate"]) == 0.04 and totals["compensation_amount"] == "0.00"
+
+    def test_1_numbered_in_the_l_series_without_year(self, client, session, issuer):
+        """Truffle invoices are L-0001, L-0002..., apart from the VDA series."""
+        product, company = make_product(session), billed_company(session)
+        numbers = [client.post("/api/invoices", json=truffle_request(company, product)).json()["invoice_number"]
+                   for _ in range(2)]
+        assert numbers == ["L-0001", "L-0002"]
+        ticket = client.post("/api/invoices", json=ticket_request(product)).json()
+        assert ticket["invoice_number"] == f"VDA{date.today().year}-0001"
+
+    def test_2_sequence_does_not_restart_each_year(self, client, session, issuer):
+        """An invoice of another year continues the same sequence."""
+        product, company = make_product(session), billed_company(session)
+        first = client.post("/api/invoices", json=truffle_request(company, product, issue_date="2026-12-30")).json()
+        second = client.post("/api/invoices", json=truffle_request(company, product, issue_date="2027-01-02")).json()
+        assert (first["invoice_number"], second["invoice_number"]) == ("L-0001", "L-0002")
+
+    def test_3_only_to_a_company_and_never_reagp(self, client, session, issuer):
+        """A truffle invoice to an individual or as a REAGP receipt is refused."""
+        product, company = make_product(session), billed_company(session)
+        individual = {"invoice_type": "Trufa", "buyer_type": "particular", "lines": [line(product)]}
+        assert client.post("/api/invoices", json=individual).status_code == 422
+        assert client.post("/api/invoices", json=truffle_request(company, product, reagp=True)).status_code == 422
+
+    def test_4_pdf_prints_the_sl_as_issuer(self, client, session, issuer, monkeypatch):
+        """The PDF is built with the SL's data, not the holder's."""
+        from el_setero_manolo_app.crm.services import invoice_pdf
+
+        printed = []
+        original = invoice_pdf._own_issuer_block
+
+        def spy(own, *args):
+            printed.append(own.as_dict())
+            return original(own, *args)
+
+        monkeypatch.setattr(invoice_pdf, "_own_issuer_block", spy)
+        product, company = make_product(session), billed_company(session)
+        body = client.post("/api/invoices", json=truffle_request(company, product)).json()
+        response = client.get(f"/api/invoices/{body['id']}/pdf")
+        assert response.status_code == 200 and response.content.startswith(b"%PDF")
+        assert printed and printed[0]["name"] == "CABALLERO TRUFERO SL" and printed[0]["registry"] == "21.031253/HU"
+
+    def test_5_missing_sl_data_is_503(self, client, session, issuer, monkeypatch):
+        """Without the SL's name no truffle invoice is issued, even with the holder's data set."""
+        from el_setero_manolo_app.config import settings
+        monkeypatch.setitem(settings.invoicing.issuers.Trufa.as_dict(), "name", "")
+        product, company = make_product(session), billed_company(session)
+        assert client.post("/api/invoices", json=truffle_request(company, product)).status_code == 503
+
+    def test_6_rectified_in_its_own_series(self, client, session, issuer):
+        """A truffle invoice is rectified as LR-0001, keeping its 4 % VAT."""
+        product, company = make_product(session), billed_company(session)
+        body = client.post("/api/invoices", json=truffle_request(company, product)).json()
+        response = client.post(f"/api/invoices/{body['id']}/rectify", json={
+            "reason": "Precio mal puesto", "lines": [line(product, unit_price="25")]})
+        assert response.status_code == 201, response.text
+        rectifying = response.json()
+        assert rectifying["invoice_number"] == "LR-0001" and rectifying["invoice_type"] == "Trufa"
+        assert float(rectifying["totals"]["vat_rate"]) == 0.04
+
+    def test_7_companies_never_get_the_letter_l(self, client, session, issuer):
+        """The company after the one with K gets M: L-0001 belongs to the truffle series."""
+        product = make_product(session)
+        billed_company(session, "Con la K", tax_id="B11111111", receipt_series=11)
+        company = billed_company(session, "Siguiente", tax_id="B22222222")
+        number = client.post("/api/invoices", json=company_request(company, product)).json()["invoice_number"]
+        assert number == "M-0001"
 
 
 class TestInvoiceEmail:

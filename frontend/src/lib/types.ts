@@ -169,7 +169,7 @@ export interface LotAlert {
   status: string
 }
 
-export const INVOICE_TYPES = ['VDA', 'Agrario', 'Empresa'] as const
+export const INVOICE_TYPES = ['VDA', 'Agrario', 'Empresa', 'Trufa'] as const
 export type InvoiceType = (typeof INVOICE_TYPES)[number]
 export type EmailStatus = 'pending' | 'sent' | 'failed'
 /** Who buys in a VDA receipt: an individual (ticket without customer data) or a company. */
@@ -184,6 +184,7 @@ export interface Product {
   name: string
   species: string | null
   format: ProductFormat
+  family: string | null // one of the configured families (setas, trufa...)
   description: string | null
   base_unit: string
   is_active: boolean
@@ -394,6 +395,7 @@ export interface InvoiceConfig {
   withholding_rate: string
   weight_unit: string // unit every line of a REAGP receipt must use
   email_enabled: boolean // when false the send buttons are disabled
+  delivery_note_types: InvoiceType[] // series whose sales can go first on a delivery note
 }
 
 export interface InvoiceLinePayload {
@@ -433,6 +435,33 @@ export interface InvoicePayload {
   contact_id?: string | null // only receipts to an individual
   notes?: string | null
   lines: InvoiceLinePayload[]
+}
+
+/** A delivery note ("hoja de entrega"): no number and no VAT; `invoice` is null while pending. */
+export interface DeliveryNote {
+  id: string
+  invoice_type: InvoiceType
+  company_id: string
+  delivery_date: string
+  customer_name: string | null
+  customer_tax_id: string | null
+  customer_address: string | null
+  notes: string | null
+  created_by: string | null
+  created_at: string
+  items: { id: string; product_id: string | null; product_name: string | null; description: string; unit: string; quantity: string; unit_price: string }[]
+  total: string // without VAT
+  invoice: InvoiceRef | null
+}
+
+/** Either `company_id` (existing company) or `new_company`; prices without VAT. */
+export interface DeliveryNotePayload {
+  invoice_type: InvoiceType
+  delivery_date?: string | null
+  company_id?: string | null
+  new_company?: NewCompanyPayload | null
+  notes?: string | null
+  lines: { product_id: string; description: string; unit: string; quantity: string; unit_price: string }[]
 }
 
 /** Delivered orders from `start` to today. */
@@ -651,4 +680,36 @@ export interface AgentAction {
   target_id: string | null
   dry_run: boolean
   created_at: string
+}
+
+export const COMMUNICATION_CHANNELS = ['whatsapp', 'correo'] as const
+export type CommunicationChannel = (typeof COMMUNICATION_CHANNELS)[number]
+export const PREFERENCE_STATUSES = ['activa', 'pausada', 'baja'] as const
+export type PreferenceStatus = (typeof PREFERENCE_STATUSES)[number]
+export const CONSENT_SOURCES = ['verbal', 'whatsapp', 'correo', 'formulario', 'otro'] as const
+export type ConsentSource = (typeof CONSENT_SOURCES)[number]
+
+/** How, from when and about what a contact wants the regular updates through one channel. */
+export interface CommunicationPreference {
+  id: string
+  contact_id: string
+  channel: CommunicationChannel
+  interests: string[] // product families; empty: all of them
+  starts_on: string | null // empty: from now on
+  frequency: string
+  status: PreferenceStatus
+  consent_at: string | null
+  consent_source: ConsentSource | null
+  notes: string | null
+  created_by_agent: boolean
+  created_at: string
+  contact: ContactRef
+}
+
+/** Configurable values of the preferences (settings.toml). */
+export interface CommunicationOptions {
+  families: string[]
+  frequencies: string[]
+  default_frequency: string
+  require_consent: boolean
 }

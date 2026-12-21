@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from . import enums as e
 from .config import settings
+from .utils import check_allowed
 
 T = TypeVar("T")
 
@@ -224,6 +225,108 @@ class ContactOut(ORMModel):
     summary: str | None
     pending_review: bool = False
     company: CompanyRef | None
+
+
+# ------------------------------------------------------- Communication preferences
+
+
+def _interests(values: list[str]) -> list[str]:
+    """Return the families as configured, without repeating any; raise when one is unknown."""
+    families: list[str] = []
+    for value in values:
+        family = check_allowed(value, settings.inventory.product_families, "Familia")
+        if family not in families:
+            families.append(family)
+    return families
+
+
+def _frequency(value: str) -> str:
+    """Return the frequency as configured, or raise when it is not in [communications.frequencies]."""
+    return check_allowed(value, settings.communications.frequencies.as_dict(), "Frecuencia")
+
+
+class CommunicationPreferenceIn(BaseModel):
+    """How a contact wants to receive the regular updates through one channel."""
+
+    channel: e.CommunicationChannel
+    interests: list[str] = Field(default_factory=list)  # empty: every family
+    starts_on: date | None = None
+    frequency: str = Field(default_factory=lambda: settings.communications.default_frequency)
+    status: e.PreferenceStatus = e.PreferenceStatus.ACTIVE
+    consent_at: date | None = None
+    consent_source: e.ConsentSource | None = None
+    notes: str | None = None
+
+    @field_validator("interests")
+    @classmethod
+    def _known_interests(cls, value: list[str]) -> list[str]:
+        """Every interest must be one of [inventory] product_families."""
+        return _interests(value)
+
+    @field_validator("frequency")
+    @classmethod
+    def _known_frequency(cls, value: str) -> str:
+        """The frequency must be one of [communications.frequencies]."""
+        return _frequency(value)
+
+
+class CommunicationPreferenceUpdate(BaseModel):
+    """Partial change of a preference: only the fields sent are changed (the channel cannot change)."""
+
+    interests: list[str] | None = None
+    starts_on: date | None = None
+    frequency: str | None = None
+    status: e.PreferenceStatus | None = None
+    consent_at: date | None = None
+    consent_source: e.ConsentSource | None = None
+    notes: str | None = None
+
+    @field_validator("interests", "frequency", "status")
+    @classmethod
+    def _not_null(cls, value):
+        """Required columns can be changed but not emptied."""
+        if value is None:
+            raise ValueError("No puede ser nulo")
+        return value
+
+    @field_validator("interests")
+    @classmethod
+    def _known_interests(cls, value: list[str]) -> list[str]:
+        """Every interest must be one of [inventory] product_families."""
+        return _interests(value)
+
+    @field_validator("frequency")
+    @classmethod
+    def _known_frequency(cls, value: str) -> str:
+        """The frequency must be one of [communications.frequencies]."""
+        return _frequency(value)
+
+
+class CommunicationPreferenceOut(ORMModel):
+    """A communication preference as returned by the API."""
+
+    id: uuid.UUID
+    contact_id: uuid.UUID
+    channel: e.CommunicationChannel
+    interests: list[str]
+    starts_on: date | None
+    frequency: str
+    status: e.PreferenceStatus
+    consent_at: date | None
+    consent_source: e.ConsentSource | None
+    notes: str | None
+    created_by_agent: bool
+    created_at: datetime
+    contact: ContactRef
+
+
+class CommunicationOptionsOut(BaseModel):
+    """The configurable values a preference can take, to offer them in the forms."""
+
+    families: list[str]
+    frequencies: list[str]
+    default_frequency: str
+    require_consent: bool
 
 
 class StatusChangeOut(ORMModel):
@@ -522,12 +625,26 @@ class ProductIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     species: str | None = Field(default=None, max_length=200)
     format: e.ProductFormat
+    family: str | None = Field(default=None, max_length=50)
     description: str | None = None
     base_unit: str = Field(default_factory=lambda: settings.inventory.default_unit, min_length=1, max_length=20)
     is_active: bool = True
     tax_rate: Decimal = Field(default_factory=lambda: Decimal(str(settings.invoicing.vat_rate)), ge=0, lt=1, decimal_places=4)
     target_net_margin: Decimal = Field(ge=0, lt=1, decimal_places=4)
     aliases: list[str] = Field(default_factory=list)
+
+    @field_validator("family")
+    @classmethod
+    def _known_family(cls, value: str | None) -> str | None:
+        """The family must be one of [inventory] product_families."""
+        return _product_family(value)
+
+
+def _product_family(value: str | None) -> str | None:
+    """Return the family as configured, None for an empty one, or raise when it is unknown."""
+    if value is None or not value.strip():
+        return None
+    return check_allowed(value, settings.inventory.product_families, "Familia")
 
 
 class ProductUpdate(BaseModel):
@@ -536,6 +653,7 @@ class ProductUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     species: str | None = Field(default=None, max_length=200)
     format: e.ProductFormat | None = None
+    family: str | None = Field(default=None, max_length=50)
     description: str | None = None
     base_unit: str | None = Field(default=None, min_length=1, max_length=20)
     is_active: bool | None = None
@@ -551,6 +669,12 @@ class ProductUpdate(BaseModel):
             raise ValueError("No puede ser nulo")
         return value
 
+    @field_validator("family")
+    @classmethod
+    def _known_family(cls, value: str | None) -> str | None:
+        """The family must be one of [inventory] product_families (null removes it)."""
+        return _product_family(value)
+
 
 class ProductOut(ORMModel):
     """A product as returned by the API."""
@@ -559,6 +683,7 @@ class ProductOut(ORMModel):
     name: str
     species: str | None
     format: e.ProductFormat
+    family: str | None = None
     description: str | None
     base_unit: str
     is_active: bool
@@ -824,6 +949,7 @@ class InvoiceConfig(BaseModel):
     withholding_rate: Decimal
     weight_unit: str  # unit every line of a REAGP receipt must use
     email_enabled: bool  # when false the send buttons are disabled
+    delivery_note_types: list[e.InvoiceType] = []  # series whose sales can go first on a delivery note
 
 
 class InvoiceLineOut(ORMModel):
@@ -851,6 +977,13 @@ class CurrentLineOut(ORMModel):
     quantity: Decimal
     unit_price: Decimal
     tax_rate: Decimal
+
+
+class DeliveryNoteRef(ORMModel):
+    """Id and date of a delivery note (they have no number)."""
+
+    id: uuid.UUID
+    delivery_date: date
 
 
 class InvoiceOut(ORMModel):
@@ -908,6 +1041,83 @@ class InvoiceOut(ORMModel):
     fiscal_data_changed: bool = False  # the company's fiscal data is no longer the one on the document
     current_fiscal_data: FiscalData | None = None  # the company's fiscal data today (documents to a company)
     history: list[InvoiceHistoryEntry] = []  # the story of the sale, newest first (only when reading one)
+    delivery_notes: list[DeliveryNoteRef] = []  # the delivery notes this invoice groups
+
+
+# ---------------------------------------------------------------- Delivery notes
+
+
+class DeliveryNoteLineIn(BaseModel):
+    """One line of a delivery note: product, quantity and price without VAT (the one the invoice will use)."""
+
+    product_id: uuid.UUID
+    description: str = Field(min_length=1)
+    unit: str = Field(min_length=1, max_length=20)
+    quantity: Decimal = Field(gt=0, max_digits=12, decimal_places=3)
+    unit_price: Decimal = Field(ge=0, max_digits=12, decimal_places=4)
+
+
+class DeliveryNoteCreate(BaseModel):
+    """A delivery note to a company: existing (`company_id`) or new (`new_company`). The date defaults to today."""
+
+    invoice_type: e.InvoiceType = e.InvoiceType.TRUFFLE
+    delivery_date: date | None = None
+    company_id: uuid.UUID | None = None
+    new_company: NewInvoiceCompany | None = None
+    notes: str | None = None
+    lines: list[DeliveryNoteLineIn] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _one_company(self):
+        """Exactly one company: an existing one or a new one."""
+        if (self.company_id is None) == (self.new_company is None):
+            raise ValueError("Indica una empresa existente o los datos de una empresa nueva")
+        return self
+
+
+class DeliveryNoteLineOut(ORMModel):
+    """A line of a delivery note as stored."""
+
+    id: uuid.UUID
+    product_id: uuid.UUID | None
+    product_name: str | None
+    description: str
+    unit: str
+    quantity: Decimal
+    unit_price: Decimal
+
+
+class DeliveryNoteOut(ORMModel):
+    """A delivery note with its lines, its total (no VAT) and the invoice that groups it, if any."""
+
+    id: uuid.UUID
+    invoice_type: e.InvoiceType
+    company_id: uuid.UUID
+    delivery_date: date
+    customer_name: str | None
+    customer_tax_id: str | None
+    customer_address: str | None
+    notes: str | None
+    created_by: str | None
+    created_at: datetime
+    items: list[DeliveryNoteLineOut]
+    total: Decimal = Decimal("0")
+    invoice: InvoiceRef | None = None  # None while pending
+
+
+class DeliveryNotesInvoiceIn(BaseModel):
+    """Pending delivery notes of one company to invoice together. The issue date defaults to today."""
+
+    delivery_note_ids: list[uuid.UUID] = Field(min_length=1)
+    issue_date: date | None = None
+    notes: str | None = None
+
+    @model_validator(mode="after")
+    def _no_repeats(self):
+        """Each delivery note once."""
+        if len(set(self.delivery_note_ids)) != len(self.delivery_note_ids):
+            raise ValueError("Hay hojas de entrega repetidas")
+        return self
 
 
 # ------------------------------------------------------------------------ Alerts

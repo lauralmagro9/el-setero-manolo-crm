@@ -25,6 +25,7 @@ CASCADE, DETACH, BLOCK = "cascade", "detach", "block"
 DELETE_RULES: dict[type, list[tuple[type, str, str, str]]] = {
     m.Company: [
         (m.Invoice, "company_id", BLOCK, "facturas"),  # fiscal documents are never hidden by accident
+        (m.DeliveryNote, "company_id", BLOCK, "hojas de entrega"),
         (m.Contact, "company_id", CASCADE, "contactos"),
         (m.Interaction, "company_id", CASCADE, "interacciones"),
         (m.Order, "company_id", CASCADE, "pedidos"),
@@ -35,9 +36,11 @@ DELETE_RULES: dict[type, list[tuple[type, str, str, str]]] = {
         (m.Interaction, "contact_id", DETACH, "interacciones"),
         (m.Order, "contact_id", DETACH, "pedidos"),
         (m.OrderDraft, "contact_id", DETACH, "borradores de pedido"),
+        (m.CommunicationPreference, "contact_id", CASCADE, "preferencias de comunicación"),
     ],
     m.Interaction: [
         (m.Order, "source_interaction_id", DETACH, "pedidos"),
+        (m.CommunicationPreference, "source_interaction_id", DETACH, "preferencias de comunicación"),
         (m.AgentExecution, "interaction_id", DETACH, "ejecuciones de agentes"),
         (m.OrderDraft, "interaction_id", CASCADE, "borradores de pedido"),
     ],
@@ -45,6 +48,7 @@ DELETE_RULES: dict[type, list[tuple[type, str, str, str]]] = {
         (m.OrderItem, "product_id", BLOCK, "líneas de pedido"),
         (m.Lot, "product_id", BLOCK, "lotes"),
         (m.InvoiceItem, "product_id", DETACH, "líneas de factura"),
+        (m.DeliveryNoteItem, "product_id", DETACH, "líneas de hojas de entrega"),
     ],
     m.Lot: [
         (m.LotAdjustment, "lot_id", CASCADE, "ajustes"),
@@ -63,6 +67,10 @@ DELETE_RULES: dict[type, list[tuple[type, str, str, str]]] = {
         (m.InvoiceItem, "invoice_id", CASCADE, "líneas"),
         (m.Payment, "invoice_id", CASCADE, "cobros"),
         (m.InvoiceSource, "receipt_id", CASCADE, "documentos de trazabilidad cubiertos"),
+        (m.DeliveryNote, "invoice_id", DETACH, "hojas de entrega"),  # they are pending again
+    ],
+    m.DeliveryNote: [
+        (m.DeliveryNoteItem, "delivery_note_id", CASCADE, "líneas"),
     ],
     m.Article: [
         (m.ArticleRecording, "article_id", CASCADE, "grabaciones"),
@@ -73,9 +81,10 @@ LABELS = {
     m.Company: "Empresa", m.Contact: "Contacto", m.Interaction: "Interacción", m.Product: "Producto",
     m.Lot: "Lote", m.LotAdjustment: "Ajuste de lote", m.Order: "Pedido", m.OrderItem: "Línea de pedido",
     m.LotAllocation: "Reserva", m.Invoice: "Factura", m.InvoiceItem: "Línea de factura",
-    m.InvoiceSource: "Documento cubierto",
+    m.InvoiceSource: "Documento cubierto", m.DeliveryNote: "Hoja de entrega", m.DeliveryNoteItem: "Línea de hoja de entrega",
     m.Payment: "Cobro", m.AgentExecution: "Ejecución de agente", m.OrderDraft: "Borrador de pedido",
     m.VoiceMemo: "Nota de voz", m.Article: "Artículo", m.ArticleRecording: "Grabación",
+    m.CommunicationPreference: "Preferencia de comunicación",
 }
 
 

@@ -24,6 +24,8 @@ test_url = ""
 [inventory]
 # Default unit for products, lots and order lines
 default_unit = "kg"
+# Families a product belongs to; customers choose which ones they want to hear about (product.family)
+product_families = ["Setas", "Trufa"]
 
 
 [issuer]
@@ -53,34 +55,63 @@ signature_label = "Firma del titular de la explotación"
 # Default VAT applied to every line (fraction: 0.10 = 10 %), used by series not listed in [invoicing.vat_rates]
 vat_rate = 0.10
 # Series that can be issued today; the others exist in the database but are not offered yet
-enabled_types = ["VDA"]
+enabled_types = ["VDA", "Trufa"]
 # Status (value of OrderStatus) of the order created with each invoice: the sale is already made
 order_status = "Entregado"
 # One sequence per series and year, with these many digits; the format of each series is below
 sequence_digits = 4
 # Used by the series not listed in [invoicing.number_formats]
 number_format = "{prefix}-{year}-{sequence}"
+# Series whose sequence never restarts with the year (one counter for all years)
+continuous_types = ["Trufa"]
 
 # Number prefix and title of each series (key = value of InvoiceType)
 [invoicing.series]
 VDA = "VDA"
 Agrario = "AGR"
 Empresa = "EMP"
+Trufa = "L"
 
 # VDA2026-0001: individual receipts and the traceability documents of company receipts share this sequence
 [invoicing.number_formats]
 VDA = "{prefix}{year}-{sequence}"
+# L-0001: truffle invoices of the SL, never restarts
+Trufa = "{prefix}-{sequence}"
 
 # VAT of each series (key = value of InvoiceType). 0 = no VAT: the document shows no VAT column or lines
 [invoicing.vat_rates]
 VDA = 0
 Agrario = 0.10
 Empresa = 0.10
+Trufa = 0.04
 
 [invoicing.titles]
 VDA = "Recibo Venta Directa"
 Agrario = "Factura Agraria"
 Empresa = "Factura"
+Trufa = "Factura"
+
+# Series issued by another company instead of [issuer] (key = value of InvoiceType). Its seller block
+# prints the name, the tax id, the address and the extra lines; logo_file empty = no logo.
+[invoicing.issuers.Trufa]
+name = "CABALLERO TRUFERO SL"
+tax_id_label = "CIF"
+tax_id = "B22409361"
+address_label = "Dirección"
+address = "CMNO GRAUS, NUM 11, 22435 PUEBLA DE CASTRO (LA) - (HUESCA)"
+registry_label = "Nº RGSEAA"
+registry = "21.031253/HU"
+logo_file = ""
+
+# Delivery notes ("hojas de entrega"): goods handed over to a company before invoicing them. They have no
+# number and no VAT and do not count as a sale; several of one company are invoiced together later.
+[invoicing.delivery_notes]
+# Series whose sales can be delivered with a delivery note (key = value of InvoiceType)
+types = ["Trufa"]
+title = "Hoja de entrega"
+legend = "Documento de entrega, no válido como factura. IVA no incluido."
+# Added to the notes of the invoice that groups them ({dates} = their delivery dates); empty = no note
+invoice_note = ""
 
 # VDA receipt to a company: the holder is in the REAGP, so the buyer adds the flat-rate compensation
 # and withholds IRPF. The withholding is computed on base + compensation.
@@ -91,9 +122,9 @@ withholding_rate = 0.02
 # Each company has its own letter, assigned on its first REAGP receipt: A, B ... Z, then AA, BB ... ZZ, AAA...
 # Its receipts are numbered <letter>-<sequence> (A-0001); the sequence never restarts, so no number repeats.
 company_letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-# New companies never get a letter starting with this prefix (R, RR...): it is kept for the rectifying series
-# of each customer (RA-0001), so the two kinds of numbers never collide
-skip_letter_prefix = "R"
+# New companies never get a letter starting with these prefixes: R (R, RR...) is kept for the rectifying series
+# of each customer (RA-0001) and L for the truffle invoices (L-0001), so the numbers never collide
+skip_letter_prefixes = ["R", "L"]
 number_format = "{key}-{sequence}"
 # Lines of a REAGP receipt must be weighed in this unit (the traceability document states the exact weight)
 weight_unit = "kg"
@@ -125,6 +156,14 @@ client_number_format = "{key}-{sequence}"
 # Rectifying a REAGP receipt whose traceability document changes (buyer data, products or quantities)
 # also issues a new traceability document, which names the one it replaces with this label
 traceability_label = "Rectifica al documento de trazabilidad Nº"
+
+# Series with their own rectifying series and titles (key = value of InvoiceType), instead of the ones above.
+# The sequence never restarts. The key must not look like a company letter series (A, BB...).
+[invoicing.rectification.types.Trufa]
+series_key = "LR"
+number_format = "{key}-{sequence}"
+title = "Factura rectificativa"
+differences_title = "Factura rectificativa por diferencias"
 
 # A ticket to an individual that becomes a REAGP receipt is replaced by a new VDA receipt with the buyer's
 # data (next number of the general series); these notes are added to both documents
@@ -414,6 +453,18 @@ create_invoice_title = "Crear factura del pedido de {customer} ({date})"
 record_payment_title = "Registrar cobro de la factura {number} de {customer}"
 # Statuses of an order after which the "crear_factura" task is created (values of OrderStatus)
 invoice_after_statuses = ["Entregado"]
+
+[communications]
+# Regular updates to customers and leads of what there is (communication_preference)
+default_frequency = "semanal"
+# An active preference needs the date and the way the contact agreed to receive the messages
+require_consent = true
+
+# Frequencies offered: name -> days between two messages
+[communications.frequencies]
+semanal = 7
+quincenal = 14
+mensual = 30
 
 [note_agent]
 # Agent that processes the CRM voice notes through the tools of crm/services/agents/note_tools.py

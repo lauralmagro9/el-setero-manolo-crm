@@ -125,6 +125,12 @@ def issuer(monkeypatch):
 
 
 @pytest.fixture
+def consent_not_required(monkeypatch):
+    """Let active communication preferences be saved without consent."""
+    monkeypatch.setitem(settings.communications.as_dict(), "require_consent", False)
+
+
+@pytest.fixture
 def email_enabled(monkeypatch):
     """Turn invoice emailing on with a configured recipient."""
     data = settings.email.as_dict()
