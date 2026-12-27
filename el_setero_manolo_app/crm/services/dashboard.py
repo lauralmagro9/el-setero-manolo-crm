@@ -3,7 +3,7 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import Date, and_, cast, func, select
+from sqlalchemy import Date, and_, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from ... import enums as e
@@ -55,9 +55,16 @@ def get_sales_summary(session: Session, today: date | None = None) -> s.SalesSum
     sale_date = func.coalesce(m.Order.requested_delivery_date, cast(m.Order.requested_at, Date))
 
     counted = v.InvoiceBalance.stored_status == e.InvoiceStatus.ISSUED.value
-    documented = select(m.Invoice.id).where(
-        m.Invoice.order_id == m.Order.id, m.Invoice.status == e.InvoiceStatus.ISSUED
-    ).exists()
+    documented = or_(
+        select(m.Invoice.id).where(
+            m.Invoice.order_id == m.Order.id, m.Invoice.status == e.InvoiceStatus.ISSUED
+        ).exists(),
+        # Invoiced together with other delivery notes: the invoice may hold the order of another note
+        select(m.DeliveryNote.id).where(
+            m.DeliveryNote.order_id == m.Order.id, m.DeliveryNote.invoice_id.is_not(None),
+            m.DeliveryNote.deleted_at.is_(None),
+        ).exists(),
+    )
 
     def period(start: date) -> s.SalesPeriod:
         """Revenue of the documents that count and delivered orders still without document, since `start`."""

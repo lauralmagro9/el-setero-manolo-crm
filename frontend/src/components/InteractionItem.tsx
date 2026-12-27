@@ -1,12 +1,13 @@
-import { Mic } from 'lucide-react'
+import { Mic, Pencil } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { saveInteraction, useApiMutation, useCompanies } from '@/lib/hooks'
 import type { Interaction } from '@/lib/types'
 import { formatDateTime, fullName } from '@/lib/utils'
 import DeleteButton from './DeleteButton'
+import InteractionForm from './InteractionForm'
 import { AgentActions, QuestionAnswer } from './NoteAgentInfo'
-import { Badge, Button, Card, ErrorMessage, Select } from './ui'
+import { Badge, Button, Card, ErrorMessage, Modal, Select } from './ui'
 
 const statusTone = { pendiente: 'yellow', procesando: 'yellow', procesada: 'green', requiere_respuesta: 'yellow', error: 'red' } as const
 const statusLabel = { pendiente: 'pendiente', procesando: 'procesando', procesada: 'procesada', requiere_respuesta: 'espera tu respuesta', error: 'error' } as const
@@ -14,6 +15,7 @@ const statusLabel = { pendiente: 'pendiente', procesando: 'procesando', procesad
 /** One interaction: header, summary/transcript and, for unassigned notes, a company picker. */
 export default function InteractionItem({ item, showCompany = true }: { item: Interaction; showCompany?: boolean }) {
   const [companyId, setCompanyId] = useState('')
+  const [editing, setEditing] = useState(false)
   const companies = useCompanies({ page_size: 100 })
   const assign = useApiMutation(() => saveInteraction(item.id, { company_id: companyId }))
   const isVoice = item.source === 'nota_de_voz'
@@ -60,9 +62,13 @@ export default function InteractionItem({ item, showCompany = true }: { item: In
       )}
       <div className="flex items-center justify-between">
         <p className="text-xs text-muted">{item.created_by && `Por ${item.created_by}`}</p>
-        <DeleteButton iconOnly path={`/interactions/${item.id}`} label="Borrar interacción"
-          confirmText="¿Borrar esta interacción? Dejará de verse en la aplicación." />
+        <div className="flex items-center gap-1">
+          <Button variant="outline" className="min-h-9" onClick={() => setEditing(true)}><Pencil className="size-4" /> Editar</Button>
+          <DeleteButton iconOnly path={`/interactions/${item.id}`} label="Borrar interacción"
+            confirmText="¿Borrar esta interacción? Dejará de verse en la aplicación." />
+        </div>
       </div>
+      {editing && <Modal title="Editar interacción" onClose={() => setEditing(false)}><InteractionForm item={item} onDone={() => setEditing(false)} /></Modal>}
     </Card>
   )
 }

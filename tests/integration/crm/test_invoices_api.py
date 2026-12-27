@@ -436,7 +436,7 @@ def truffle_request(company, product, **overrides):
 
 
 class TestTruffleInvoice:
-    """Tests for the truffle invoices: issued by the SL, 4 % VAT, numbered L-0001."""
+    """Tests for the truffle invoices: issued by the SL, 4 % VAT, numbered L-26-0001."""
 
     def test_0_has_four_percent_vat(self, client, session, issuer):
         """10 kg at 20 EUR: base 200, VAT 8, total 208, no REAGP amounts."""
@@ -447,21 +447,21 @@ class TestTruffleInvoice:
         assert (totals["taxable_base"], totals["vat_amount"], totals["total"]) == ("200.00", "8.00", "208.00")
         assert float(totals["vat_rate"]) == 0.04 and totals["compensation_amount"] == "0.00"
 
-    def test_1_numbered_in_the_l_series_without_year(self, client, session, issuer):
-        """Truffle invoices are L-0001, L-0002..., apart from the VDA series."""
+    def test_1_numbered_in_the_l_series_with_short_year(self, client, session, issuer):
+        """Truffle invoices are L-26-0001, L-26-0002..., apart from the VDA series."""
         product, company = make_product(session), billed_company(session)
         numbers = [client.post("/api/invoices", json=truffle_request(company, product)).json()["invoice_number"]
                    for _ in range(2)]
-        assert numbers == ["L-0001", "L-0002"]
+        assert numbers == [f"L-{date.today():%y}-0001", f"L-{date.today():%y}-0002"]
         ticket = client.post("/api/invoices", json=ticket_request(product)).json()
         assert ticket["invoice_number"] == f"VDA{date.today().year}-0001"
 
-    def test_2_sequence_does_not_restart_each_year(self, client, session, issuer):
-        """An invoice of another year continues the same sequence."""
+    def test_2_sequence_restarts_each_year(self, client, session, issuer):
+        """The first invoice of another year is number 1 of that year."""
         product, company = make_product(session), billed_company(session)
         first = client.post("/api/invoices", json=truffle_request(company, product, issue_date="2026-12-30")).json()
         second = client.post("/api/invoices", json=truffle_request(company, product, issue_date="2027-01-02")).json()
-        assert (first["invoice_number"], second["invoice_number"]) == ("L-0001", "L-0002")
+        assert (first["invoice_number"], second["invoice_number"]) == ("L-26-0001", "L-27-0001")
 
     def test_3_only_to_a_company_and_never_reagp(self, client, session, issuer):
         """A truffle invoice to an individual or as a REAGP receipt is refused."""
@@ -507,7 +507,7 @@ class TestTruffleInvoice:
         assert float(rectifying["totals"]["vat_rate"]) == 0.04
 
     def test_7_companies_never_get_the_letter_l(self, client, session, issuer):
-        """The company after the one with K gets M: L-0001 belongs to the truffle series."""
+        """The company after the one with K gets M: L belongs to the truffle series."""
         product = make_product(session)
         billed_company(session, "Con la K", tax_id="B11111111", receipt_series=11)
         company = billed_company(session, "Siguiente", tax_id="B22222222")

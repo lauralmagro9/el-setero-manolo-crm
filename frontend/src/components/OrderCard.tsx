@@ -4,13 +4,10 @@ import { Link } from 'react-router-dom'
 import { saveOrder, useApiMutation } from '@/lib/hooks'
 import { ORDER_STATUSES, type Order, type OrderStatus } from '@/lib/types'
 import { formatDate, formatDateTime, fullName } from '@/lib/utils'
+import { ORDER_TONE } from './orderTone'
 import OrderLinkForm from './OrderLinkForm'
 import { Badge, Button, Card, ErrorMessage, Modal, StatusSelect } from './ui'
 
-const TONE = {
-  Nuevo: 'yellow', 'Acordando precio': 'yellow', 'Esperando confirmación': 'yellow',
-  Confirmado: 'green', Entregado: 'green', Cancelado: 'red',
-} as const
 const eur = (v: string | number) => new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: 4 }).format(Number(v))
 
 /**
@@ -35,7 +32,7 @@ export default function OrderCard({ order, showCompany = true, asRow = false }: 
   const status = (
     <>
       <StatusSelect
-        aria-label="Estado del pedido" tone={TONE[order.status]} value={order.status} disabled={changeStatus.isPending}
+        aria-label="Estado del pedido" tone={ORDER_TONE[order.status]} value={order.status} disabled={changeStatus.isPending}
         onChange={(e) => changeStatus.mutate(e.target.value as OrderStatus)}
       >
         {ORDER_STATUSES.map((s) => <option key={s}>{s}</option>)}
@@ -63,8 +60,15 @@ export default function OrderCard({ order, showCompany = true, asRow = false }: 
       {priced.length < order.items.length && <span className="block text-xs text-muted">Parcial: faltan precios</span>}
     </>
   ) : <span className="text-muted">Sin precio</span>
-  const invoices = order.invoices.length > 0 && (
+  const invoices = (order.invoices.length > 0 || order.delivery_note) && (
     <div className="flex flex-wrap gap-2">
+      {order.delivery_note && (
+        <Link to="/crm/facturas/hojas-entrega">
+          <Badge tone={order.invoices.length > 0 ? 'neutral' : 'yellow'}>
+            Hoja de entrega {formatDate(order.delivery_note.delivery_date)}{order.invoices.length === 0 && ' · Sin facturar'}
+          </Badge>
+        </Link>
+      )}
       {order.invoices.map((i) => (
         <Link key={i.id} to={`/crm/facturas/${i.id}`}>
           <Badge tone={i.paid ? 'green' : 'yellow'}>{i.invoice_number} · {i.paid ? 'Pagada' : 'Pendiente de pago'}</Badge>
@@ -75,8 +79,8 @@ export default function OrderCard({ order, showCompany = true, asRow = false }: 
   const voiceNote = order.source_interaction_id && (
     <Link to="/crm/interacciones" className="text-sm text-primary underline">Ver nota de voz</Link>
   )
-  // An order is invoiced once, from the invoice form already filled with it
-  const invoiceButton = order.invoices.length === 0 && order.status !== 'Cancelado' && (
+  // An order is invoiced (or delivered with a delivery note) once, from the invoice form already filled with it
+  const invoiceButton = order.invoices.length === 0 && !order.delivery_note && order.status !== 'Cancelado' && (
     <Link to="/crm/facturas/nueva" state={{ order }}>
       <Button variant="outline" className="min-h-9 whitespace-nowrap"><FileText className="size-4" /> Crear factura</Button>
     </Link>

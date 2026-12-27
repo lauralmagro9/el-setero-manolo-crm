@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { FiscalChangedBadge, STATUS_TONE } from '@/components/InvoiceBadges'
 import { ConvertDialog, PaymentsDialog, RectifyDialog, Totals, VoidDialog } from '@/components/InvoiceDialogs'
+import PaymentCard from '@/components/PaymentCard'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Spinner } from '@/components/ui'
 import { downloadInvoicePdf, downloadTraceabilityPdf, useInvoice } from '@/lib/hooks'
 import {
@@ -240,6 +241,8 @@ export default function InvoiceDetailPage() {
         </div>
         {invoice.company_id && <FiscalBlock title="Datos fiscales del documento" data={printed} />}
       </Card>
+
+      {issued && !byDifferences && <PaymentCard invoice={invoice} />}
 
       <section className="mb-6">
         <h2 className="mb-3 text-lg font-semibold">Líneas</h2>

@@ -47,6 +47,11 @@ def kg_line(product, quantity="10", unit_price="20"):
             "quantity": quantity, "unit_price": unit_price}
 
 
+def order_line(order, product, quantity="5", unit_price="20"):
+    """Return a document line of `quantity` kg for the only line of `order`."""
+    return {**kg_line(product, quantity, unit_price), "order_item_id": str(order.items[0].id)}
+
+
 def convert(client, source, **extra):
     """Cover the traceability document `source` (API body) with a REAGP receipt; return the response."""
     return client.post("/api/invoices/convert", json={"source_id": source["id"], **extra})

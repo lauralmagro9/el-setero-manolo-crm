@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from ... import enums as e
 from ... import models as m
+from ... import schemas as s
 from ...config import settings
 from ...utils import paginate
 from ..view_models import InvoiceBalance
@@ -104,6 +105,14 @@ def _check_subject(
     return company_id
 
 
+def _clean_title(title: str | None) -> str:
+    """Return the title without surrounding spaces; raise InvalidReferenceError when nothing is left."""
+    title = (title or "").strip()
+    if not title:
+        raise InvalidReferenceError("La tarea necesita un título")
+    return title
+
+
 def create_task(
     session: Session,
     *,
@@ -120,9 +129,7 @@ def create_task(
     dedupe: str | None = None,
 ) -> m.Task:
     """Create and commit a task; raise ConflictError when one with the same `dedupe` key already exists."""
-    title = (title or "").strip()
-    if not title:
-        raise InvalidReferenceError("La tarea necesita un título")
+    title = _clean_title(title)
     company_id = _check_subject(session, company_id, contact_id, order_id, invoice_id)
     if dedupe and session.scalar(select(m.Task.id).where(m.Task.dedupe_key == dedupe).limit(1)):
         raise ConflictError("Esa tarea ya existe")
@@ -138,6 +145,18 @@ def create_task(
         session.rollback()
         raise ConflictError("Esa tarea ya existe") from exc
     logger.info("Task created: %s (%s)", task.title, task.id)
+    return task
+
+
+def update_task(session: Session, task_id: uuid.UUID, data: s.TaskUpdate) -> m.Task:
+    """Apply the fields sent in `data` to a task; description and due date can be emptied, the title cannot."""
+    task = get_task(session, task_id)
+    changes = data.model_dump(exclude_unset=True)
+    if "title" in changes:
+        changes["title"] = _clean_title(changes["title"])
+    for key, value in changes.items():
+        setattr(task, key, value)
+    session.commit()
     return task
 
 
@@ -193,11 +212,13 @@ def _close_automatically(session: Session, kind: e.TaskKind, **subject) -> int:
 def on_order_status(session: Session, order: m.Order) -> m.Task | None:
     """React to the status of `order`: ask for its invoice once it reaches an invoicing status.
 
-    Nothing happens when the order already has an invoice or already had the task.
+    Nothing happens when the order already has an invoice or a delivery note, or already had the task.
     """
     if order.status not in settings.tasks.invoice_after_statuses:
         return None
     if session.scalar(select(m.Invoice.id).where(m.Invoice.order_id == order.id).limit(1)):
+        return None
+    if session.scalar(select(m.DeliveryNote.id).where(m.DeliveryNote.order_id == order.id).limit(1)):
         return None
     key = dedupe_key(e.TaskKind.CREATE_INVOICE, "order", order.id)
     if session.scalar(select(m.Task.id).where(m.Task.dedupe_key == key).limit(1)):
@@ -220,6 +241,11 @@ def on_invoice_issued(session: Session, invoice: m.Invoice) -> int:
     if invoice.order_id is None:
         return 0
     return _close_automatically(session, e.TaskKind.CREATE_INVOICE, order_id=invoice.order_id)
+
+
+def on_order_delivered(session: Session, order_id: uuid.UUID) -> int:
+    """Close the "crear_factura" task of an order that got a delivery note: it is invoiced from the note."""
+    return _close_automatically(session, e.TaskKind.CREATE_INVOICE, order_id=order_id)
 
 
 def payment_task_title(invoice: m.Invoice) -> str:

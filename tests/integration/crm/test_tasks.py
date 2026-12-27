@@ -81,6 +81,27 @@ class TestCreateTask:
         assert total == 3
 
 
+class TestUpdateTask:
+    """Tests for PATCH /api/tasks/{id}."""
+
+    def test_0_edits_only_the_fields_sent(self, client, session):
+        """Title, description and date change; what is not sent stays, and the date can be removed."""
+        company = make_company(session)
+        task = client.post("/api/tasks", json={"title": "Llamar", "company_id": str(company.id), "due_date": "2026-12-24"}).json()
+        url = f"/api/tasks/{task['id']}"
+        body = client.patch(url, json={"title": " Llamar a Ana ", "description": "Por la tarde"}).json()
+        assert (body["title"], body["description"], body["due_date"]) == ("Llamar a Ana", "Por la tarde", "2026-12-24")
+        body = client.patch(url, json={"due_date": None}).json()
+        assert (body["title"], body["due_date"], body["company_id"]) == ("Llamar a Ana", None, str(company.id))
+
+    def test_1_invalid_edits(self, client, session):
+        """A task keeps a title, and an unknown one returns 404."""
+        task = client.post("/api/tasks", json={"title": "Llamar", "company_id": str(make_company(session).id)}).json()
+        for title in ("  ", None):
+            assert client.patch(f"/api/tasks/{task['id']}", json={"title": title}).status_code == 422
+        assert client.patch(f"/api/tasks/{uuid.uuid4()}", json={"title": "x"}).status_code == 404
+
+
 class TestInvoiceTask:
     """Tests for the "crear_factura" task created when an order is delivered and closed when it is invoiced."""
 

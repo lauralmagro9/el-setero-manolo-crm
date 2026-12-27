@@ -3,17 +3,18 @@ import { useState } from 'react'
 import NewOrderForm from '@/components/NewOrderForm'
 import OrderCard from '@/components/OrderCard'
 import OrderDraftForm from '@/components/OrderDraftForm'
-import { Badge, Button, Card, EmptyState, ErrorMessage, Modal, PageHeader, Select, Spinner } from '@/components/ui'
-import { useOrderDrafts, useOrders } from '@/lib/hooks'
-import { ORDER_STATUSES } from '@/lib/types'
+import OrderFilters from '@/components/OrderFilters'
+import { Badge, Button, Card, EmptyState, ErrorMessage, Modal, PageHeader, Spinner } from '@/components/ui'
+import { useOrderDrafts, useOrders, type OrderFilters as Filters } from '@/lib/hooks'
 
 /** Customer orders (the ones the order agent creates from voice notes, and the ones edited by hand). */
 export default function OrdersPage() {
-  const [filters, setFilters] = useState({ status: '', page: 1 })
+  const [filters, setFilters] = useState<Filters>({ page: 1 })
   const [completing, setCompleting] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const drafts = useOrderDrafts()
   const { data, isLoading, error } = useOrders(filters)
+  const page = filters.page ?? 1
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1
 
   return (
@@ -38,11 +39,7 @@ export default function OrdersPage() {
           </div>
         </section>
       )}
-      <div className="mb-4 max-w-xs">
-        <Select aria-label="Estado" value={filters.status} onChange={(e) => setFilters({ status: e.target.value, page: 1 })}>
-          <option value="">Todos los estados</option>{ORDER_STATUSES.map((s) => <option key={s}>{s}</option>)}
-        </Select>
-      </div>
+      <OrderFilters value={filters} onChange={setFilters} />
       <ErrorMessage error={error} />
       {isLoading ? <Spinner /> : data?.items.length === 0 ? <EmptyState>No hay pedidos.</EmptyState> : (
         <>
@@ -52,7 +49,7 @@ export default function OrdersPage() {
               <thead className="bg-primary-soft text-muted">
                 <tr>
                   <th className="p-3">Cliente</th><th className="p-3">Estado</th><th className="p-3">Productos y precio acordado</th><th className="p-3 text-right">Total</th>
-                  <th className="p-3">Pedido el</th><th className="p-3">Entrega</th><th className="p-3">Facturas</th>
+                  <th className="p-3">Pedido el</th><th className="p-3">Entrega</th><th className="p-3">Documentos</th>
                   <th className="p-3"><span className="sr-only">Acciones</span></th>
                 </tr>
               </thead>
@@ -67,9 +64,9 @@ export default function OrdersPage() {
       )}
       {data && data.total > data.page_size && (
         <div className="mt-4 flex items-center justify-end gap-2 text-sm">
-          <Button variant="outline" disabled={filters.page <= 1} onClick={() => setFilters((f) => ({ ...f, page: f.page - 1 }))}>Anterior</Button>
-          <span>{filters.page} / {pages}</span>
-          <Button variant="outline" disabled={filters.page >= pages} onClick={() => setFilters((f) => ({ ...f, page: f.page + 1 }))}>Siguiente</Button>
+          <Button variant="outline" disabled={page <= 1} onClick={() => setFilters({ ...filters, page: page - 1 })}>Anterior</Button>
+          <span>{page} / {pages}</span>
+          <Button variant="outline" disabled={page >= pages} onClick={() => setFilters({ ...filters, page: page + 1 })}>Siguiente</Button>
         </div>
       )}
       {creating && (

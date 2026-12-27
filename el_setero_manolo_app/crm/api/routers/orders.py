@@ -1,8 +1,9 @@
 """Endpoints of customer orders."""
 
 import uuid
+from datetime import date
 
-from fastapi import APIRouter, Depends, status as http_status
+from fastapi import APIRouter, Depends, Query, status as http_status
 from sqlalchemy.orm import Session
 
 from .... import enums as e
@@ -15,16 +16,20 @@ router = APIRouter(prefix="/orders", tags=["orders"])
 
 @router.get("", response_model=s.Page[s.OrderOut])
 def list_orders(
-    status: e.OrderStatus | None = None,
+    status: list[e.OrderStatus] | None = Query(None),
     company_id: uuid.UUID | None = None,
     contact_id: uuid.UUID | None = None,
     created_by_agent: bool | None = None,
+    product_id: uuid.UUID | None = None,
+    delivery_from: date | None = None,
+    delivery_to: date | None = None,
     paging: PageParams = Depends(),
     db: Session = Depends(get_db),
 ):
-    """List orders, newest first."""
+    """List orders, newest first; `status` may be repeated to keep several."""
     items, total = svc.list_orders(
-        db, status=status, company_id=company_id, contact_id=contact_id, created_by_agent=created_by_agent,
+        db, statuses=status, company_id=company_id, contact_id=contact_id, created_by_agent=created_by_agent,
+        product_id=product_id, delivery_from=delivery_from, delivery_to=delivery_to,
         page=paging.page, page_size=paging.page_size,
     )
     return s.Page(items=svc.to_out(db, items), total=total, page=paging.page, page_size=paging.page_size)

@@ -76,6 +76,17 @@ def add_payment(session: Session, invoice_id: uuid.UUID, data: s.PaymentIn) -> m
     return payment
 
 
+def set_payment_method(
+    session: Session, invoice_id: uuid.UUID, payment_id: uuid.UUID, method: e.PaymentMethod | None
+) -> None:
+    """Correct how a payment of a document was made."""
+    payment = session.get(m.Payment, payment_id)
+    if payment is None or payment.invoice_id != invoice_id:
+        raise NotFoundError("Cobro no encontrado")
+    payment.method = method
+    session.commit()
+
+
 def delete_payment(session: Session, invoice_id: uuid.UUID, payment_id: uuid.UUID) -> None:
     """Remove one payment of a document (e.g. recorded by mistake)."""
     payment = session.get(m.Payment, payment_id)

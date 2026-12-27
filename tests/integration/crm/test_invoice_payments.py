@@ -74,6 +74,17 @@ class TestPayments:
         client.post(f"/api/invoices/{body['id']}/void", json={"reason": "Error"})
         assert client.post(f"/api/invoices/{body['id']}/payments", json={"amount": "10"}).status_code == 409
 
+    def test_5_method_can_be_corrected(self, client, session, issuer):
+        """Marking as paid keeps the method, which can be changed later without touching the amount."""
+        body = issue_invoice(client, make_product(session))
+        [payment] = client.put(f"/api/invoices/{body['id']}/payment", json={"paid": True, "method": "efectivo"}).json()["payments"]
+        assert payment["method"] == "efectivo"
+        url = f"/api/invoices/{body['id']}/payments/{payment['id']}"
+        changed = client.patch(url, json={"method": "bizum"}).json()
+        assert changed["paid"] is True and changed["payments"][0]["method"] == "bizum"
+        other = issue_invoice(client, make_product(session, "Otro"))
+        assert client.patch(url.replace(body["id"], other["id"]), json={"method": "bizum"}).status_code == 404
+
 
 class TestReceivables:
     """Tests for GET /api/invoices/receivables."""

@@ -35,6 +35,12 @@ def create_task(data: s.TaskIn, db: Session = Depends(get_db)):
     return svc.create_task(db, **data.model_dump())
 
 
+@router.patch("/{task_id}", response_model=s.TaskOut)
+def update_task(task_id: uuid.UUID, data: s.TaskUpdate, db: Session = Depends(get_db)):
+    """Edit the title, the description or the due date of a task."""
+    return svc.update_task(db, task_id, data)
+
+
 @router.post("/{task_id}/done", response_model=s.TaskOut)
 def complete_task(task_id: uuid.UUID, db: Session = Depends(get_db)):
     """Mark a task as done."""

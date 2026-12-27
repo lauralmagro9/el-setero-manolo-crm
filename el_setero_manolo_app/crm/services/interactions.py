@@ -136,6 +136,9 @@ def update_interaction(
     if "contact_id" in changes and changes["contact_id"] is None:
         contact_id = None
     changes["company_id"] = _check_links(session, company_id, contact_id)
+    texts = [changes.get(field, getattr(interaction, field)) for field in ("summary", "transcript")]
+    if ("summary" in changes or "transcript" in changes) and not any((text or "").strip() for text in texts):
+        raise InvalidReferenceError("La interacción no puede quedarse sin texto")
     for key, value in changes.items():
         setattr(interaction, key, value)
     session.commit()

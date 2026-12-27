@@ -1,12 +1,11 @@
 """Tests for GET /api/dashboard/analytics."""
 
-from datetime import date, datetime
+from datetime import date
 
-from el_setero_manolo_app import models as m
-
-from tests.utils.factories import make_company, make_lot, make_product
-from tests.utils.invoice_api import BILLING, convert, issue_company_document, issue_invoice, kg_line
-from tests.utils.seed import seed_order_with_lot
+from tests.utils.factories import make_company, make_contact, make_order, make_product
+from tests.utils.invoice_api import (
+    BILLING, convert, deliver, invoice_notes, issue_company_document, issue_invoice, kg_line, order_line,
+)
 
 
 def analytics(client, start="2026-01-01", end="2026-12-31"):
@@ -22,8 +21,8 @@ class TestAnalytics:
     def test_0_empty_period(self, client):
         """Without documents everything is zero and the ratios are empty."""
         body = analytics(client)
-        assert (body["revenue"], body["documents"], body["avg_price_per_kg"]) == ("0", 0, None)
-        assert len(body["funnel"]) == 7 and body["conversion_rate"] is None
+        assert (body["revenue"], body["documents"], body["conversion_rate"]) == ("0", 0, None)
+        assert body["kilos"] == {"sold": "0", "ordered": "0", "by_product": [], "by_customer": [], "by_product_customer": []}
 
     def test_1_revenue_counts_each_sale_once(self, client, session, issuer):
         """A converted document counts through its receipt (base + compensation); a voided one not at all.
@@ -39,36 +38,10 @@ class TestAnalytics:
         voided = issue_invoice(client, product, operation_date="2026-10-06")
         client.post(f"/api/invoices/{voided['id']}/void", json={"reason": "Error"})
         body = analytics(client)
-        assert (body["revenue"], body["documents"], body["kilos"]) == ("354.08", 2, "15.000")
-        assert [(r["month"], r["revenue"]) for r in body["by_month"]] == [("2026-10", "150.00"), ("2026-11", "204.08")]
-        assert [(c["name"], c["share"]) for c in body["top_customers"]] == [("Juan Autónomo", "0.5764"), ("Particulares", "0.4236")]
-        assert {g["label"] for g in body["by_customer_type"]} == {"restaurante", "particular"}
-        assert body["avg_price_per_kg"] == "22.15"  # bases (182.21 + 150) / 15 kg
+        assert (body["revenue"], body["documents"], body["kilos"]["sold"]) == ("354.08", 2, "15.000")
 
-    def test_2_margin_uses_the_lot_cost(self, client, session, issuer):
-        """A line of an order served from a lot gets the lot cost and the margin."""
-        product, lot, order, item = seed_order_with_lot(session)  # lot at 21 EUR/kg
-        session.add(m.LotAllocation(lot_id=lot.id, order_item_id=item.id, quantity=3, status="consumida",
-                                    allocated_at=datetime(2026, 11, 10)))
-        company = session.get(m.Company, order.company_id)
-        company.billing_name, company.tax_id, company.billing_address = "Juan", "B1", "Calle 1"
-        session.commit()
-        issue_company_document(client, session, product, company,
-                      order_id=str(order.id), operation_date="2026-11-10",
-                      lines=[{**kg_line(product, "3", "40"), "order_item_id": str(item.id)}])
-        row = analytics(client)["by_product"][0]
-        assert (row["base"], row["cost"], row["margin"]) == ("120.00", "63.00", "0.4750")  # (120 - 63) / 120
-
-    def test_3_waste_by_reason(self, client, session):
-        """Written-off stock is grouped by reason and valued at the lot cost."""
-        lot = make_lot(session, "Mermado")
-        session.add(m.LotAdjustment(lot_id=lot.id, quantity=2, reason="merma", adjusted_at=datetime(2026, 11, 2)))
-        session.commit()
-        waste = analytics(client)["waste"]
-        assert [(w["reason"], w["quantity"]) for w in waste] == [("merma", "2.000")]
-
-    def test_4_funnel_and_conversion(self, client, session):
-        """Companies that moved in the period are counted per status; one of two became a customer."""
+    def test_2_conversion(self, client, session):
+        """One of the two companies that moved in the period became a customer."""
         won = client.post("/api/companies", json={"name": "A", "roles": ["Cliente"], "type": ["restaurante"],
                                                   "address": "Calle 1, Cádiz", "customer_status": "Contactado"}).json()
         client.post("/api/companies", json={"name": "B", "roles": ["Cliente"], "type": ["restaurante"],
@@ -76,13 +49,64 @@ class TestAnalytics:
         client.put(f"/api/companies/{won['id']}/customer-status", json={"customer_status": "Cliente"})
         today = date.today().isoformat()
         body = analytics(client, start=today, end=today)
-        steps = {f["status"]: f["count"] for f in body["funnel"]}
-        assert (steps["Contactado"], steps["Cliente"]) == (2, 1)
         assert body["conversion_rate"] == "0.5000"
         assert body["avg_days_to_customer"] is not None
 
-    def test_5_days_to_pay(self, client, session, issuer):
+    def test_3_days_to_pay(self, client, session, issuer):
         """A paid document gives the days from issue to payment."""
         body = issue_invoice(client, make_product(session), issue_date="2026-11-01", operation_date="2026-11-01")
         client.put(f"/api/invoices/{body['id']}/payment", json={"paid": True, "paid_at": "2026-11-11T10:00:00"})
         assert analytics(client)["avg_days_to_pay"] == "10.0"
+
+
+def kilos(client, group):
+    """The rows of one group of kilos as (product, customer, sold, on order) with plain numbers."""
+    return [(r["product"], r["customer"], float(r["sold"]), float(r["ordered"])) for r in analytics(client)["kilos"][group]]
+
+
+class TestKilos:
+    """Tests for the kilos sold and on order of the analysis."""
+
+    def test_0_by_product_customer_and_both(self, client, session):
+        """Delivered orders are sold, open ones on order and cancelled ones do not count."""
+        boletus, trufa = make_product(session, "Boletus"), make_product(session, "Trufa")
+        bar, meson = make_company(session, "Bar"), make_company(session, "Mesón")
+        when = date(2026, 6, 1)
+        make_order(session, bar, boletus, "5", "Entregado", requested_delivery_date=when)
+        make_order(session, bar, boletus, "2", "Confirmado", requested_delivery_date=when)
+        make_order(session, meson, boletus, "4", "Nuevo", requested_delivery_date=when)
+        make_order(session, meson, trufa, "1", "Nuevo", requested_delivery_date=when)
+        make_order(session, meson, trufa, "9", "Cancelado", requested_delivery_date=when)
+        make_order(session, meson, trufa, "9", "Nuevo", requested_delivery_date=date(2027, 6, 1))  # another period
+        assert kilos(client, "by_product") == [("Boletus", None, 5, 6), ("Trufa", None, 0, 1)]
+        assert kilos(client, "by_customer") == [(None, "Bar", 5, 2), (None, "Mesón", 0, 5)]
+        assert kilos(client, "by_product_customer") == [
+            ("Boletus", "Bar", 5, 2), ("Boletus", "Mesón", 0, 4), ("Trufa", "Mesón", 0, 1)]
+
+    def test_1_an_invoiced_order_counts_once(self, client, session, issuer):
+        """The kilos of an order with an invoice are those of the invoice, even if it is not delivered yet."""
+        product, company = make_product(session, "Trufa"), make_company(session, "Bar", **BILLING)
+        order = make_order(session, company, product, "5", requested_delivery_date=date(2026, 6, 1))
+        response = client.post("/api/invoices", json={
+            "invoice_type": "Trufa", "company_id": str(company.id), "order_id": str(order.id),
+            "operation_date": "2026-06-01", "lines": [order_line(order, product, "4")]})
+        assert response.status_code == 201, response.text
+        assert kilos(client, "by_customer") == [(None, "Bar", 4, 0)]
+
+    def test_2_a_delivery_note_counts_once(self, client, session, issuer):
+        """The kilos of a note are sold when handed over, and the same after invoicing it."""
+        product, company = make_product(session, "Trufa"), make_company(session, "Bar", **BILLING)
+        order = make_order(session, company, product, "5", requested_delivery_date=date(2026, 6, 1))
+        note = deliver(client, company, product, order_id=str(order.id), delivery_date="2026-06-01",
+                       lines=[order_line(order, product, "5")])
+        assert kilos(client, "by_product") == [("Trufa", None, 5, 0)]
+        assert invoice_notes(client, [note]).status_code == 201
+        assert kilos(client, "by_product") == [("Trufa", None, 5, 0)]
+
+    def test_3_individuals_by_contact(self, client, session, issuer):
+        """A ticket counts for its contact, or under "Particulares" without one."""
+        product = make_product(session, "Boletus")
+        contact = make_contact(session, make_company(session), "Marta", last_name="Ruiz")
+        issue_invoice(client, product, operation_date="2026-06-01", contact_id=str(contact.id))
+        issue_invoice(client, product, operation_date="2026-06-01", lines=[kg_line(product, "3")])
+        assert kilos(client, "by_customer") == [(None, "Marta Ruiz", 10, 0), (None, "Particulares", 3, 0)]

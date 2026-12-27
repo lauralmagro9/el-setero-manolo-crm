@@ -2,7 +2,7 @@
 
 A delivery note has no number and no VAT and never counts as a sale. Several pending notes of the
 same company and series become one invoice of that series (`invoice_delivery_notes`), which numbers
-it, adds the VAT and creates its order as any other invoice.
+it, adds the VAT and creates its order as any other invoice (unless the note was made from an order).
 """
 
 import logging
@@ -17,9 +17,10 @@ from ... import enums as e
 from ... import models as m
 from ... import schemas as s
 from ...config import settings
-from ...utils import calculate_invoice_amounts, paginate
+from ...utils import PRICE_STEP, calculate_invoice_amounts, paginate, total_factor
 from . import deletion
 from . import invoices as invoices_svc
+from . import tasks as tasks_svc
 from .errors import ConflictError, InvalidReferenceError, NotFoundError
 
 logger = logging.getLogger(__name__)
@@ -47,7 +48,8 @@ def _check_type(invoice_type: e.InvoiceType) -> None:
 def create_delivery_note(session: Session, data: s.DeliveryNoteCreate, created_by: str | None) -> m.DeliveryNote:
     """Save a delivery note to a company (a new one is created from `data.new_company`).
 
-    The company's billing data is copied, as on an invoice, and so are the product names.
+    The company's billing data is copied, as on an invoice, and so are the product names. With
+    `data.order_id` it delivers that order: its lines are linked to the order's ones, at the agreed prices.
     """
     _check_type(data.invoice_type)
     invoices_svc.check_issuer(False, data.invoice_type)
@@ -58,6 +60,7 @@ def create_delivery_note(session: Session, data: s.DeliveryNoteCreate, created_b
             raise InvalidReferenceError("Producto no encontrado")
         products[line.product_id] = product
     try:
+        order = invoices_svc.order_to_document(session, data.order_id, data.company_id) if data.order_id else None
         company = invoices_svc.billing_company(session, data.company_id, data.new_company)
         note = m.DeliveryNote(
             invoice_type=data.invoice_type, company_id=company.id, delivery_date=data.delivery_date or date.today(),
@@ -72,12 +75,20 @@ def create_delivery_note(session: Session, data: s.DeliveryNoteCreate, created_b
             )
             for index, line in enumerate(data.lines)
         ]
+        if order:
+            # The order keeps what the customer pays: the price without VAT plus the one its invoice will add
+            factor = total_factor(invoices_svc.vat_rate(data.invoice_type), Decimal("0"), Decimal("0"))
+            finals = [(line.unit_price * factor).quantize(PRICE_STEP) for line in data.lines]
+            invoices_svc.link_order_lines(note.items, order, [line.order_item_id for line in data.lines], finals)
+            note.order = order
         session.add(note)
         session.commit()
     except Exception:
         session.rollback()
         raise
     logger.info("Delivery note %s for company %s (by %s)", note.id, company.id, created_by)
+    if note.order_id:
+        tasks_svc.on_order_delivered(session, note.order_id)
     return get_delivery_note(session, note.id)
 
 

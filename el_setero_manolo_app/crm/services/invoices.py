@@ -310,7 +310,7 @@ def _next_number(
         formats = settings.invoicing.as_dict().get("number_formats", {})
         number_format = formats.get(invoice_type.value, settings.invoicing.number_format)
     return sequence, number_format.format(
-        key=series_key, year=year, prefix=settings.invoicing.series.as_dict()[invoice_type.value],
+        key=series_key, year=year, short_year=f"{year % 100:02d}", prefix=settings.invoicing.series.as_dict()[invoice_type.value],
         sequence=f"{sequence:0{settings.invoicing.sequence_digits}d}",
     )
 
@@ -363,9 +363,12 @@ def _final_prices(invoice: m.Invoice, finals: list[Decimal | None] | None = None
 
 
 def _build_order(
-    invoice: m.Invoice, contact_id: uuid.UUID | None, finals: list[Decimal | None] | None = None
+    invoice: m.Invoice, contact_id: uuid.UUID | None, finals: list[Decimal | None] | None = None,
+    skip: set[int] = frozenset(),
 ) -> m.Order:
     """Return the order of an invoice, linking each invoice line to its order line.
+
+    `skip` holds the positions of the lines that already belong to another order.
 
     The agreed price of each order line is what the customer pays (`_final_prices`).
     Invoice lines without product cannot be ordered and are left out.
@@ -376,8 +379,8 @@ def _build_order(
         requested_delivery_date=invoice.operation_date,
         status=e.OrderStatus(settings.invoicing.order_status),
     )
-    for line, price in zip(invoice.items, _final_prices(invoice, finals)):
-        if line.product_id is None:
+    for index, (line, price) in enumerate(zip(invoice.items, _final_prices(invoice, finals))):
+        if line.product_id is None or index in skip:
             continue
         line.order_item = m.OrderItem(
             order=order, product_id=line.product_id, quantity=line.quantity, unit=line.unit,
@@ -386,68 +389,97 @@ def _build_order(
     return order
 
 
-def _order_to_invoice(session: Session, data: s.InvoiceCreate) -> m.Order:
-    """Return the existing order being invoiced, locked until the end of the transaction.
+def order_to_document(
+    session: Session, order_id: uuid.UUID, company_id: uuid.UUID | None, *, individual: bool = False,
+) -> m.Order:
+    """Return the existing order being invoiced or delivered, locked until the end of the transaction.
 
-    It must belong to the same customer, not be cancelled and have no invoice yet. A ticket to an
-    individual may invoice the order of a company (it gets the company's data if it becomes REAGP).
+    It must belong to the same customer, not be cancelled and have no invoice nor delivery note yet. A
+    ticket to an individual may invoice the order of a company (it gets the company's data if it becomes REAGP).
     """
     # The lock keeps two simultaneous requests from invoicing the same order twice
-    session.execute(select(m.Order.id).where(m.Order.id == data.order_id).with_for_update())
-    order = session.get(m.Order, data.order_id)
+    session.execute(select(m.Order.id).where(m.Order.id == order_id).with_for_update())
+    order = session.get(m.Order, order_id)
     if order is None:
         raise NotFoundError("Pedido no encontrado")
-    individual = data.buyer_type == e.BuyerType.INDIVIDUAL
-    if data.new_company or (not individual and order.company_id != data.company_id):
-        raise InvalidReferenceError("La factura debe ser para el mismo cliente que el pedido")
+    if not individual and (company_id is None or order.company_id != company_id):
+        raise InvalidReferenceError("El documento debe ser para el mismo cliente que el pedido")
     if order.status == e.OrderStatus.CANCELLED:
         raise InvalidReferenceError("No se puede facturar un pedido cancelado")
     if session.scalar(select(m.Invoice.id).where(m.Invoice.order_id == order.id).limit(1)):
         raise ConflictError("Este pedido ya tiene una factura")
+    if session.scalar(select(m.DeliveryNote.id).where(m.DeliveryNote.order_id == order.id).limit(1)):
+        raise ConflictError("Este pedido ya tiene una hoja de entrega: factúrala desde «Hojas de entrega»")
     return order
 
 
-def _link_order(
-    invoice: m.Invoice, order: m.Order, item_ids: list[uuid.UUID | None], contact_id: uuid.UUID | None,
-    finals: list[Decimal | None] | None = None,
+def link_order_lines(
+    lines: list[m.InvoiceItem] | list[m.DeliveryNoteItem], order: m.Order, item_ids: list[uuid.UUID | None],
+    finals: list[Decimal],
 ) -> None:
-    """Attach an invoice to an existing order, linking its lines to the order's ones.
+    """Link the lines of an invoice or delivery note to those of the existing order it documents.
 
-    `item_ids` names the order line of each invoice line. A line without it takes a free order line
-    of the same product that has no price yet. An agreed price is binding: the invoice line must use
-    it. An order line without price gets the one of its invoice line. Prices compared are what the
-    customer pays (`_final_prices`): VAT and REAGP amounts included.
+    `item_ids` names the order line of each line. A line without it takes a free order line of the
+    same product that has no price yet. An agreed price is binding: the line must use it. An order line
+    without price gets the one of its line. `finals` is what the customer pays per unit on each line.
     """
-    final = dict(zip(map(id, invoice.items), _final_prices(invoice, finals)))
     free = {item.id: item for item in order.items}
-    links: list[tuple[m.InvoiceItem, m.OrderItem]] = []
-    for line, item_id in zip(invoice.items, item_ids):
+    links: list[tuple[m.InvoiceItem | m.DeliveryNoteItem, m.OrderItem, Decimal]] = []
+    for line, item_id, price in zip(lines, item_ids, finals):
         if item_id is None:
             continue
         item = free.pop(item_id, None)
         if item is None or item.product_id != line.product_id:
-            raise InvalidReferenceError("Una línea de la factura no corresponde a su línea del pedido")
-        links.append((line, item))
-    for line, item_id in zip(invoice.items, item_ids):
+            raise InvalidReferenceError("Una línea del documento no corresponde a su línea del pedido")
+        links.append((line, item, price))
+    for line, item_id, price in zip(lines, item_ids, finals):
         if item_id is not None:
             continue
         item = next((i for i in free.values()
                      if i.product_id == line.product_id and i.agreed_unit_price_after_tax is None), None)
         if item is not None:
-            links.append((line, free.pop(item.id)))
-    for line, item in links:
+            links.append((line, free.pop(item.id), price))
+    for line, item, price in links:
         line.order_item = item
-        price = final[id(line)]
         if item.agreed_unit_price_after_tax is None:
             item.agreed_unit_price_after_tax = price
         elif abs(item.agreed_unit_price_after_tax - price) > PRICE_TOLERANCE:
             raise InvalidReferenceError(
                 f"El precio de «{line.description}» no coincide con el acordado en el pedido"
             )
+
+
+def _link_order(
+    invoice: m.Invoice, order: m.Order, item_ids: list[uuid.UUID | None], contact_id: uuid.UUID | None,
+    finals: list[Decimal | None] | None = None,
+) -> None:
+    """Attach an invoice to an existing order, linking its lines to the order's ones (`link_order_lines`).
+
+    Prices compared are what the customer pays (`_final_prices`): VAT and REAGP amounts included.
+    """
+    link_order_lines(invoice.items, order, item_ids, _final_prices(invoice, finals))
     if contact_id:
         order.contact_id = contact_id
     invoice.order = order
     invoice.order_created = False
+
+
+def _link_delivered_orders(invoice: m.Invoice, notes: list[m.DeliveryNote]) -> None:
+    """Attach an invoice to the orders of the delivery notes it groups (its lines are theirs, in order).
+
+    The notes made without an order get a new one with their lines, which is the order of the invoice;
+    when every note has its order, the invoice takes the first one and the others are reached through
+    their note.
+    """
+    delivered = [(note, item) for note in notes for item in note.items]
+    ordered = {index for index, (note, _) in enumerate(delivered) if note.order_id is not None}
+    for index in ordered:
+        invoice.items[index].order_item = delivered[index][1].order_item
+    if len(ordered) < len(delivered):
+        invoice.order = _build_order(invoice, None, skip=ordered)
+    else:
+        invoice.order = notes[0].order
+        invoice.order_created = False
 
 
 def create_invoice(
@@ -474,7 +506,9 @@ def create_invoice(
             raise InvalidReferenceError("Producto no encontrado")
         products[line.product_id] = product
     try:
-        order = _order_to_invoice(session, data) if data.order_id else None
+        order = order_to_document(
+            session, data.order_id, data.company_id, individual=data.buyer_type == e.BuyerType.INDIVIDUAL,
+        ) if data.order_id else None
         company = _resolve_company(session, data)
         today = date.today()
         issue_date = data.issue_date or today
@@ -510,6 +544,8 @@ def create_invoice(
         ]
         if order:
             _link_order(invoice, order, [line.order_item_id for line in data.lines], data.contact_id, finals)
+        elif delivery_notes:
+            _link_delivered_orders(invoice, delivery_notes)
         else:
             invoice.order = _build_order(invoice, data.contact_id, finals)
         session.add(invoice)
@@ -1061,6 +1097,9 @@ def _cancel_orphan_order(session: Session, invoice: m.Invoice) -> None:
     """Cancel the order of a voided document, however it was created, unless another document that
     counts still uses it: a voided sale is not invoiced again from its order."""
     if invoice.order is None:
+        return
+    # An order with a delivery note stays delivered: its note is pending again and will be invoiced later
+    if session.scalar(select(m.DeliveryNote.id).where(m.DeliveryNote.order_id == invoice.order_id).limit(1)):
         return
     others = session.scalar(
         select(m.Invoice.id).where(

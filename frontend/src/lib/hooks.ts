@@ -5,7 +5,7 @@ import type {
   AgentAction, AgentProposal, CommunicationOptions, CommunicationPreference, CompanyFact, CompanyFacts, FiscalChangeAlert, Task,
   Alert, Analytics, Article, ArticleStatus, Company, CompanyDetail, Contact, ContactSection, ConvertPayload, CustomerStatus, Dashboard, DeliveryNote,
   DeliveryNotePayload, Interaction, Invoice,
-  InvoiceConfig, InvoicePayload, InvoiceTotals, InvoiceType, Order, OrderAgentRun, OrderDraft, Page, PaymentPayload, PipelineCard, PreviewLinePayload, Product, Receivables, RectifyPayload, SalesSummary, VoiceMemo,
+  InvoiceConfig, InvoicePayload, InvoiceTotals, InvoiceType, Order, OrderAgentRun, OrderDraft, OrderStatus, Page, PaymentMethod, PaymentPayload, PipelineCard, PreviewLinePayload, Product, Receivables, RectifyPayload, SalesSummary, VoiceMemo,
 } from './types'
 
 export function useSalesSummary() {
@@ -204,8 +204,8 @@ export const createInvoice = (data: InvoicePayload) =>
 export const setInvoiceContact = (id: string, contact_id: string | null) =>
   api<Invoice>(`/invoices/${id}/contact`, { method: 'PUT', json: { contact_id } })
 
-export const setInvoicePaid = (id: string, paid: boolean) =>
-  api<Invoice>(`/invoices/${id}/payment`, { method: 'PUT', json: { paid } })
+export const setInvoicePaid = (id: string, paid: boolean, method?: PaymentMethod | null) =>
+  api<Invoice>(`/invoices/${id}/payment`, { method: 'PUT', json: { paid, method: method ?? null } })
 
 export const setInvoiceEmailStatus = (id: string, sent: boolean) =>
   api<Invoice>(`/invoices/${id}/email-status`, { method: 'PUT', json: { sent } })
@@ -215,6 +215,10 @@ export const resendInvoice = (id: string) => api<Invoice>(`/invoices/${id}/send`
 /** Record a payment (possibly partial) of a document. */
 export const addPayment = (id: string, data: PaymentPayload) =>
   api<Invoice>(`/invoices/${id}/payments`, { method: 'POST', json: data })
+
+/** Correct how a payment was made. */
+export const setPaymentMethod = (invoiceId: string, paymentId: string, method: PaymentMethod | null) =>
+  api<Invoice>(`/invoices/${invoiceId}/payments/${paymentId}`, { method: 'PATCH', json: { method } })
 
 export const deletePayment = (invoiceId: string, paymentId: string) =>
   api<Invoice>(`/invoices/${invoiceId}/payments/${paymentId}`, { method: 'DELETE' })
@@ -341,12 +345,22 @@ export const markAllAlertsRead = () => api<{ unread: number }>('/alerts/read-all
 export const processPendingNotes = () => api<OrderAgentRun>('/agents/process-pending', { method: 'POST' })
 
 
-export interface OrderFilters { status?: string; company_id?: string; contact_id?: string; page?: number }
+export interface OrderFilters {
+  statuses?: OrderStatus[] // any of them; none: all
+  company_id?: string; contact_id?: string; product_id?: string
+  delivery_from?: string; delivery_to?: string // YYYY-MM-DD, both included
+  page?: number
+}
 
 export function useOrders(filters: OrderFilters) {
   return useQuery({
     queryKey: ['orders', filters],
-    queryFn: () => api<Page<Order>>(`/orders${qs({ ...filters })}`),
+    queryFn: () => {
+      const { statuses = [], ...rest } = filters
+      const params = new URLSearchParams(qs({ ...rest }).slice(1))
+      statuses.forEach((s) => params.append('status', s))
+      return api<Page<Order>>(`/orders?${params.toString()}`)
+    },
     placeholderData: keepPreviousData,
   })
 }
@@ -397,6 +411,7 @@ export function useTasks(filters: TaskFilters = {}) {
 }
 
 export const createTask = (data: Record<string, unknown>) => api<Task>('/tasks', { method: 'POST', json: data })
+export const updateTask = (id: string, data: Record<string, unknown>) => api<Task>(`/tasks/${id}`, { method: 'PATCH', json: data })
 export const completeTask = (id: string) => api<Task>(`/tasks/${id}/done`, { method: 'POST' })
 export const dismissTask = (id: string) => api<Task>(`/tasks/${id}/dismiss`, { method: 'POST' })
 

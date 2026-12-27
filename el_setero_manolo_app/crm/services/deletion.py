@@ -57,11 +57,13 @@ DELETE_RULES: dict[type, list[tuple[type, str, str, str]]] = {
     m.Order: [
         (m.OrderItem, "order_id", CASCADE, "líneas"),
         (m.Invoice, "order_id", DETACH, "facturas"),
+        (m.DeliveryNote, "order_id", DETACH, "hojas de entrega"),
         (m.OrderDraft, "order_id", DETACH, "borradores de pedido"),
     ],
     m.OrderItem: [
         (m.LotAllocation, "order_item_id", CASCADE, "reservas"),
         (m.InvoiceItem, "order_item_id", DETACH, "líneas de factura"),
+        (m.DeliveryNoteItem, "order_item_id", DETACH, "líneas de hojas de entrega"),
     ],
     m.Invoice: [
         (m.InvoiceItem, "invoice_id", CASCADE, "líneas"),

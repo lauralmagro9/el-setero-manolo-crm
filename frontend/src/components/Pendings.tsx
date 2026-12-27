@@ -1,13 +1,13 @@
-import { Bot, Check, FilePlus, Plus, X } from 'lucide-react'
+import { Bot, Check, FilePlus, Pencil, Plus, X } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '@/lib/api'
 import {
-  applyProposal, completeTask, createTask, discardProposal, dismissTask, useApiMutation, useProposals, useTasks,
+  applyProposal, completeTask, createTask, discardProposal, dismissTask, updateTask, useApiMutation, useProposals, useTasks,
 } from '@/lib/hooks'
 import type { AgentProposal, Order, Task } from '@/lib/types'
 import { endOfWeekInput, formatDate, fullName } from '@/lib/utils'
-import { Badge, Button, Card, EmptyState, ErrorMessage, Input } from './ui'
+import { Badge, Button, Card, EmptyState, ErrorMessage, Field, Input, Modal, Textarea } from './ui'
 
 const today = () => new Date().toISOString().slice(0, 10)
 
@@ -20,12 +20,30 @@ function Subject({ task }: { task: Task }) {
   return null
 }
 
-/** One open task with its shortcuts: create the invoice of its order, open the invoice, done, ignore. */
+/** Edit the title, the description and the date of a task. */
+function EditTaskForm({ task, onDone }: { task: Task; onDone: () => void }) {
+  const [title, setTitle] = useState(task.title)
+  const [description, setDescription] = useState(task.description ?? '')
+  const [due, setDue] = useState(task.due_date ?? '')
+  const save = useApiMutation(() => updateTask(task.id, { title, description: description.trim() || null, due_date: due || null }))
+  return (
+    <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(undefined, { onSuccess: onDone }) }}>
+      <Field label="Qué hay que hacer *"><Input value={title} maxLength={300} onChange={(e) => setTitle(e.target.value)} /></Field>
+      <Field label="Detalles"><Textarea value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
+      <Field label="Fecha"><Input type="date" value={due} onChange={(e) => setDue(e.target.value)} /></Field>
+      <ErrorMessage error={save.error} />
+      <Button type="submit" disabled={!title.trim()} loading={save.isPending}>Guardar tarea</Button>
+    </form>
+  )
+}
+
+/** One open task with its shortcuts: create the invoice of its order, open the invoice, edit, done, ignore. */
 function TaskRow({ task, showSubject }: { task: Task; showSubject: boolean }) {
   const navigate = useNavigate()
   const done = useApiMutation(() => completeTask(task.id))
   const ignore = useApiMutation(() => dismissTask(task.id))
   const [opening, setOpening] = useState(false)
+  const [editing, setEditing] = useState(false)
   const overdue = task.due_date !== null && task.due_date < today()
 
   /** Open the new invoice form with the task's order already filled in. */
@@ -58,6 +76,7 @@ function TaskRow({ task, showSubject }: { task: Task; showSubject: boolean }) {
         {task.kind === 'registrar_cobro' && task.invoice_id && (
           <Button variant="outline" className="min-h-9" onClick={() => navigate(`/crm/facturas/${task.invoice_id}`)}>Ver factura</Button>
         )}
+        <Button variant="outline" className="min-h-9" onClick={() => setEditing(true)}><Pencil className="size-4" /> Editar</Button>
         <Button variant="outline" className="min-h-9" loading={done.isPending} onClick={() => done.mutate(undefined)}>
           <Check className="size-4" /> Hecha
         </Button>
@@ -65,6 +84,7 @@ function TaskRow({ task, showSubject }: { task: Task; showSubject: boolean }) {
           <X className="size-4" /> Ignorar
         </Button>
       </div>
+      {editing && <Modal title="Editar tarea" onClose={() => setEditing(false)}><EditTaskForm task={task} onDone={() => setEditing(false)} /></Modal>}
     </li>
   )
 }

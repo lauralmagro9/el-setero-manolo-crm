@@ -768,6 +768,8 @@ class DeliveryNote(Base):
     invoice_type: Mapped[e.InvoiceType] = mapped_column(enum_column(e.InvoiceType))  # series that invoices it
     company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("company.id"), index=True)
     invoice_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("invoice.id"), index=True)
+    # The order it delivers, when it was made from one (none: a sale without order until it is invoiced)
+    order_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orders.id"), index=True)
     delivery_date: Mapped[date] = mapped_column(Date)
     # Copy of the company billing data as delivered
     customer_name: Mapped[str | None] = mapped_column(String(200))
@@ -780,6 +782,7 @@ class DeliveryNote(Base):
     )
     company: Mapped["Company"] = relationship(foreign_keys=[company_id], lazy="joined")
     invoice: Mapped[Optional[Invoice]] = relationship(back_populates="delivery_notes")
+    order: Mapped[Optional["Order"]] = relationship(foreign_keys=[order_id])
 
     def __str__(self) -> str:
         """Readable name shown in the interface."""
@@ -793,6 +796,7 @@ class DeliveryNoteItem(Base):
 
     id: Mapped[uuid.UUID] = pk_column()
     delivery_note_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("delivery_note.id"), index=True)
+    order_item_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("order_item.id"))
     product_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("product.id"))
     position: Mapped[int] = mapped_column(default=0)
     product_name: Mapped[str | None] = mapped_column(String(200))  # copy, as delivered
@@ -803,6 +807,7 @@ class DeliveryNoteItem(Base):
     unit_price: Mapped[Decimal] = mapped_column(MONEY)  # sin IVA
 
     delivery_note: Mapped[DeliveryNote] = relationship(back_populates="items")
+    order_item: Mapped[Optional["OrderItem"]] = relationship(foreign_keys=[order_item_id])
 
     def __str__(self) -> str:
         """Readable name shown in the interface."""

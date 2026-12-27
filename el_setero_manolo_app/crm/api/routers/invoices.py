@@ -130,6 +130,16 @@ def add_payment(invoice_id: uuid.UUID, data: s.PaymentIn, db: Session = Depends(
     return svc.to_out(svc.get_invoice(db, invoice_id))
 
 
+@router.patch("/{invoice_id}/payments/{payment_id}", response_model=s.InvoiceOut)
+def set_payment_method(
+    invoice_id: uuid.UUID, payment_id: uuid.UUID, data: s.PaymentMethodIn, db: Session = Depends(get_db)
+):
+    """Correct how a payment was made."""
+    payments_svc.set_payment_method(db, invoice_id, payment_id, data.method)
+    db.expire_all()
+    return svc.to_out(svc.get_invoice(db, invoice_id))
+
+
 @router.delete("/{invoice_id}/payments/{payment_id}", response_model=s.InvoiceOut)
 def delete_payment(invoice_id: uuid.UUID, payment_id: uuid.UUID, db: Session = Depends(get_db)):
     """Remove a payment recorded by mistake."""

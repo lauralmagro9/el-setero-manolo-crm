@@ -79,13 +79,33 @@ export function Card({ className, children }: { className?: string; children: Re
   return <div className={cn('rounded-xl border border-border bg-card p-4', className)}>{children}</div>
 }
 
-type Tone = 'neutral' | 'green' | 'yellow' | 'red'
+export type Tone = 'neutral' | 'green' | 'yellow' | 'red' | OrderTone
+/** One colour per order status: the same in light and dark mode, so they never look alike. */
+type OrderTone = 'order-blue' | 'order-yellow' | 'order-orange' | 'order-violet' | 'order-green' | 'order-red'
 const tones: Record<Tone, string> = {
   neutral: 'bg-primary-soft text-foreground',
   green: 'bg-primary text-primary-foreground',
   yellow: 'bg-accent text-accent-foreground',
   red: 'bg-danger text-white',
+  'order-blue': 'bg-sky-700 text-white',
+  'order-yellow': 'bg-yellow-300 text-black',
+  'order-orange': 'bg-orange-400 text-black',
+  'order-violet': 'bg-violet-700 text-white',
+  'order-green': 'bg-green-700 text-white',
+  'order-red': 'bg-red-700 text-white',
 }
+/** Button that switches one option of a filter on or off; when on it takes the colour of the option. */
+export function ToggleChip({ tone = 'green', on, className, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: Tone; on: boolean }) {
+  return (
+    <button type="button" aria-pressed={on}
+      className={cn('min-h-9 rounded-full border px-3 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-primary',
+        on ? `border-transparent ${tones[tone]}` : 'border-border bg-card text-foreground hover:bg-primary-soft', className)}
+      {...props}>
+      <span className={cn('mr-1.5 inline-block size-2.5 rounded-full border border-white/60', tones[tone])} />{children}
+    </button>
+  )
+}
+
 export function Badge({ tone = 'neutral', children }: { tone?: Tone; children: ReactNode }) {
   return (
     <span className={cn('inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium', tones[tone])}>

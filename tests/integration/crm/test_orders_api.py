@@ -1,6 +1,7 @@
 """Tests for the orders endpoints."""
 
 import uuid
+from datetime import date
 
 from tests.utils.factories import make_company, make_contact, make_order, make_product
 
@@ -34,6 +35,30 @@ class TestListOrders:
     def test_2_requires_login(self, anonymous_client):
         """Anonymous requests are rejected."""
         assert anonymous_client.get("/api/orders").status_code == 401
+
+    def test_3_filters_by_several_statuses(self, client, session):
+        """Repeating `status` keeps the orders in any of them."""
+        company, product = make_company(session), make_product(session)
+        for status in ("Nuevo", "Confirmado", "Entregado"):
+            make_order(session, company, product, status=status)
+        items = client.get("/api/orders", params={"status": ["Nuevo", "Entregado"]}).json()["items"]
+        assert {o["status"] for o in items} == {"Nuevo", "Entregado"}
+
+    def test_4_filters_by_product_and_delivery_date(self, client, session):
+        """The product and the range of delivery dates (both ends included) narrow the list."""
+        company, boletus, trufa = make_company(session), make_product(session, "Boletus"), make_product(session, "Trufa")
+        early = make_order(session, company, boletus, requested_delivery_date=date(2026, 12, 1))
+        late = make_order(session, company, trufa, requested_delivery_date=date(2026, 12, 10))
+        make_order(session, company, trufa)  # without delivery date
+
+        def ids(**params):
+            """Ids of the orders listed with those filters."""
+            return {o["id"] for o in client.get("/api/orders", params=params).json()["items"]}
+
+        assert ids(product_id=str(boletus.id)) == {str(early.id)}
+        assert ids(delivery_from="2026-12-01", delivery_to="2026-12-10") == {str(early.id), str(late.id)}
+        assert ids(delivery_from="2026-12-02") == {str(late.id)}
+        assert ids(delivery_to="2026-12-09", product_id=str(trufa.id)) == set()
 
 
 class TestUpdateOrder:

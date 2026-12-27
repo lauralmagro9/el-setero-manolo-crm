@@ -60,10 +60,10 @@ enabled_types = ["VDA", "Trufa"]
 order_status = "Entregado"
 # One sequence per series and year, with these many digits; the format of each series is below
 sequence_digits = 4
-# Used by the series not listed in [invoicing.number_formats]
+# Used by the series not listed in [invoicing.number_formats]. Fields: {prefix}, {year} (2026), {short_year} (26), {sequence}
 number_format = "{prefix}-{year}-{sequence}"
 # Series whose sequence never restarts with the year (one counter for all years)
-continuous_types = ["Trufa"]
+continuous_types = []
 
 # Number prefix and title of each series (key = value of InvoiceType)
 [invoicing.series]
@@ -75,8 +75,8 @@ Trufa = "L"
 # VDA2026-0001: individual receipts and the traceability documents of company receipts share this sequence
 [invoicing.number_formats]
 VDA = "{prefix}{year}-{sequence}"
-# L-0001: truffle invoices of the SL, never restarts
-Trufa = "{prefix}-{sequence}"
+# L-26-0001: truffle invoices of the SL, restarts every year
+Trufa = "{prefix}-{short_year}-{sequence}"
 
 # VAT of each series (key = value of InvoiceType). 0 = no VAT: the document shows no VAT column or lines
 [invoicing.vat_rates]
@@ -123,7 +123,7 @@ withholding_rate = 0.02
 # Its receipts are numbered <letter>-<sequence> (A-0001); the sequence never restarts, so no number repeats.
 company_letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 # New companies never get a letter starting with these prefixes: R (R, RR...) is kept for the rectifying series
-# of each customer (RA-0001) and L for the truffle invoices (L-0001), so the numbers never collide
+# of each customer (RA-0001) and L for the truffle invoices (L-26-0001), so the numbers never collide
 skip_letter_prefixes = ["R", "L"]
 number_format = "{key}-{sequence}"
 # Lines of a REAGP receipt must be weighed in this unit (the traceability document states the exact weight)
@@ -328,12 +328,9 @@ low_stock_threshold = 2
 recent_activity_limit = 10
 
 [analytics]
-# Every figure counts only documents that still count as sales: issued, not voided, converted or rectified.
+# Every figure but the kilos counts only documents that still count as sales: issued, not voided, converted or rectified.
 # Revenue = taxable base + REAGP compensation (VAT and the IRPF withheld are not income).
-# How many customers the ranking lists, and how many of the biggest make up the "concentration"
-top_customers = 10
-concentration_customers = 5
-# Unit whose quantities are added up as kilos sold
+# Unit whose quantities are added up as kilos sold or on order
 weight_unit = "kg"
 
 [voice_notes]

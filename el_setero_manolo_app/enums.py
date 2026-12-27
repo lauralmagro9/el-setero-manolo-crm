@@ -139,7 +139,7 @@ class InvoiceType(StrEnum):
     VDA = "VDA"
     AGRARIAN = "Agrario"
     COMPANY = "Empresa"
-    # Invoices of truffles issued by the SL (see [invoicing.issuers.Trufa]): L-0001, 4 % VAT
+    # Invoices of truffles issued by the SL (see [invoicing.issuers.Trufa]): L-26-0001, 4 % VAT
     TRUFFLE = "Trufa"
 
 

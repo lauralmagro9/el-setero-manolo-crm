@@ -395,8 +395,10 @@ class InteractionUpdate(BaseModel):
     direction: e.Direction | None = None
     summary: str | None = None
     notes: str | None = None
+    transcript: str | None = None  # to correct what the transcription of a voice note got wrong
+    is_incident: bool | None = None
 
-    @field_validator("occurred_at", "type")
+    @field_validator("occurred_at", "type", "is_incident")
     @classmethod
     def _not_null(cls, value):
         """Required columns can be changed but not emptied."""
@@ -526,76 +528,35 @@ class SalesSummaryOut(BaseModel):
     undelivered_missing_price: int
 
 
-class MonthRevenue(BaseModel):
-    """Revenue of one month."""
+class KilosRow(BaseModel):
+    """Kilos of a product, of a customer or of a product bought by a customer."""
 
-    month: str  # YYYY-MM
-    revenue: Decimal
-    documents: int
-    kilos: Decimal
-
-
-class CustomerRevenue(BaseModel):
-    """What one customer bought in the period."""
-
-    company_id: uuid.UUID | None
-    name: str
-    revenue: Decimal
-    documents: int
-    share: Decimal  # fraction of the period's revenue
-    avg_days_to_pay: Decimal | None  # documents fully paid only
+    product: str | None = None
+    customer: str | None = None
+    company_id: uuid.UUID | None = None
+    contact_id: uuid.UUID | None = None  # individuals only
+    sold: Decimal  # invoiced or handed over
+    ordered: Decimal  # orders still to be delivered
 
 
-class GroupRevenue(BaseModel):
-    """Revenue of a group (e.g. a type of customer)."""
+class KilosOut(BaseModel):
+    """Kilos sold and on order in the period, with the biggest rows first."""
 
-    label: str
-    revenue: Decimal
-    documents: int
-
-
-class ProductRevenue(BaseModel):
-    """Sales of a product: kilos, base and, where the lot cost is known, the margin."""
-
-    product: str
-    kilos: Decimal
-    base: Decimal
-    avg_price_per_kg: Decimal | None
-    cost: Decimal | None  # of the lines whose lot cost is known
-    margin: Decimal | None  # base - cost of those same lines, as a fraction of their base
-
-
-class WasteRow(BaseModel):
-    """Stock written off for one reason."""
-
-    reason: str
-    quantity: Decimal
-    cost: Decimal
-
-
-class FunnelStep(BaseModel):
-    """How many customers (companies and private customers) reached a status."""
-
-    status: str
-    count: int
+    sold: Decimal
+    ordered: Decimal
+    by_product: list[KilosRow]
+    by_customer: list[KilosRow]
+    by_product_customer: list[KilosRow]  # the rows of a product together, products as in `by_product`
 
 
 class AnalyticsOut(BaseModel):
-    """Figures to decide: sales, customers, products, waste, funnel and collection."""
+    """Figures to decide: sales, kilos by product and customer, conversion and collection."""
 
     start: date
     end: date
     revenue: Decimal
     documents: int
-    kilos: Decimal
-    avg_price_per_kg: Decimal | None
-    by_month: list[MonthRevenue]
-    top_customers: list[CustomerRevenue]
-    concentration: Decimal  # share of the revenue of the biggest [analytics] concentration_customers
-    by_customer_type: list[GroupRevenue]
-    by_product: list[ProductRevenue]
-    waste: list[WasteRow]
-    funnel: list[FunnelStep]
+    kilos: KilosOut
     conversion_rate: Decimal | None  # reached "Cliente" / had any status, among those that moved in the period
     avg_days_to_customer: Decimal | None
     avg_days_to_pay: Decimal | None
@@ -1050,6 +1011,7 @@ class InvoiceOut(ORMModel):
 class DeliveryNoteLineIn(BaseModel):
     """One line of a delivery note: product, quantity and price without VAT (the one the invoice will use)."""
 
+    order_item_id: uuid.UUID | None = None  # line of the order being delivered
     product_id: uuid.UUID
     description: str = Field(min_length=1)
     unit: str = Field(min_length=1, max_length=20)
@@ -1064,6 +1026,7 @@ class DeliveryNoteCreate(BaseModel):
     delivery_date: date | None = None
     company_id: uuid.UUID | None = None
     new_company: NewInvoiceCompany | None = None
+    order_id: uuid.UUID | None = None  # deliver this existing order of the company
     notes: str | None = None
     lines: list[DeliveryNoteLineIn] = Field(min_length=1)
 
@@ -1093,6 +1056,7 @@ class DeliveryNoteOut(ORMModel):
     id: uuid.UUID
     invoice_type: e.InvoiceType
     company_id: uuid.UUID
+    order_id: uuid.UUID | None
     delivery_date: date
     customer_name: str | None
     customer_tax_id: str | None
@@ -1196,6 +1160,12 @@ class PaymentIn(BaseModel):
     reference: str | None = Field(default=None, max_length=200)
 
 
+class PaymentMethodIn(BaseModel):
+    """How a payment already recorded was made."""
+
+    method: e.PaymentMethod | None
+
+
 class PaymentOut(ORMModel):
     """A payment as stored."""
 
@@ -1267,6 +1237,7 @@ class OrderOut(ORMModel):
     contact: ContactRef | None
     items: list[OrderItemOut]
     invoices: list[OrderInvoiceRef] = []
+    delivery_note: DeliveryNoteRef | None = None
 
 
 class OrderItemIn(BaseModel):
@@ -1494,6 +1465,14 @@ class TaskIn(BaseModel):
     contact_id: uuid.UUID | None = None
     order_id: uuid.UUID | None = None
     invoice_id: uuid.UUID | None = None
+
+
+class TaskUpdate(BaseModel):
+    """Manual change of a task; what it is about (customer, order or invoice) stays the same."""
+
+    title: str | None = Field(None, max_length=300)
+    description: str | None = None
+    due_date: date | None = None
 
 
 class TaskOut(ORMModel):

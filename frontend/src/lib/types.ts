@@ -442,6 +442,7 @@ export interface DeliveryNote {
   id: string
   invoice_type: InvoiceType
   company_id: string
+  order_id: string | null // the order it delivers
   delivery_date: string
   customer_name: string | null
   customer_tax_id: string | null
@@ -460,8 +461,9 @@ export interface DeliveryNotePayload {
   delivery_date?: string | null
   company_id?: string | null
   new_company?: NewCompanyPayload | null
+  order_id?: string | null // deliver this existing order
   notes?: string | null
-  lines: { product_id: string; description: string; unit: string; quantity: string; unit_price: string }[]
+  lines: { order_item_id?: string | null; product_id: string; description: string; unit: string; quantity: string; unit_price: string }[]
 }
 
 /** Delivered orders from `start` to today. */
@@ -472,20 +474,22 @@ export interface SalesPeriod {
   undocumented_orders: number // delivered orders of the period without document yet
 }
 
+/** Kilos of a product, of a customer or of a product bought by a customer. */
+export interface KilosRow {
+  product: string | null
+  customer: string | null
+  company_id: string | null
+  contact_id: string | null // individuals only
+  sold: string // invoiced or handed over
+  ordered: string // orders still to be delivered
+}
+
 export interface Analytics {
   start: string
   end: string
   revenue: string
   documents: number
-  kilos: string
-  avg_price_per_kg: string | null
-  by_month: { month: string; revenue: string; documents: number; kilos: string }[]
-  top_customers: { company_id: string | null; name: string; revenue: string; documents: number; share: string; avg_days_to_pay: string | null }[]
-  concentration: string
-  by_customer_type: { label: string; revenue: string; documents: number }[]
-  by_product: { product: string; kilos: string; base: string; avg_price_per_kg: string | null; cost: string | null; margin: string | null }[]
-  waste: { reason: string; quantity: string; cost: string }[]
-  funnel: { status: CustomerStatus; count: number }[]
+  kilos: { sold: string; ordered: string; by_product: KilosRow[]; by_customer: KilosRow[]; by_product_customer: KilosRow[] }
   conversion_rate: string | null
   avg_days_to_customer: string | null
   avg_days_to_pay: string | null
@@ -578,6 +582,7 @@ export interface Order {
   id: string
   company_id: string | null // null: receipt to an individual
   invoices: { id: string; invoice_number: string | null; paid: boolean }[]
+  delivery_note: { id: string; delivery_date: string } | null // set when it was delivered with a delivery note
   contact_id: string | null
   requested_at: string
   requested_delivery_date: string | null

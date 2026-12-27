@@ -6,8 +6,8 @@ from sqlalchemy import func, select
 
 from el_setero_manolo_app import models as m
 
-from tests.utils.factories import make_company, make_product
-from tests.utils.invoice_api import BILLING, deliver, invoice_notes, kg_line, void
+from tests.utils.factories import make_company, make_order, make_product
+from tests.utils.invoice_api import BILLING, deliver, invoice_notes, kg_line, order_line, void
 
 
 class TestCreateDeliveryNote:
@@ -59,14 +59,14 @@ class TestInvoiceDeliveryNotes:
     """Tests for POST /api/delivery-notes/invoice."""
 
     def test_0_groups_several_notes_in_one_invoice(self, client, session, issuer):
-        """Two notes become L-0001 with all their lines, 4 % VAT, the last delivery as operation date."""
+        """Two notes become L-26-0001 with all their lines, 4 % VAT, the last delivery as operation date."""
         company, product = make_company(session, **BILLING), make_product(session)
         first = deliver(client, company, product, delivery_date="2026-12-10", quantity="5")
         second = deliver(client, company, product, delivery_date="2026-12-03")
         response = invoice_notes(client, [first, second], issue_date="2026-12-20", notes="Gracias")
         assert response.status_code == 201, response.text
         invoice = response.json()
-        assert invoice["invoice_number"] == "L-0001" and invoice["invoice_type"] == "Trufa"
+        assert invoice["invoice_number"] == "L-26-0001" and invoice["invoice_type"] == "Trufa"
         assert [i["quantity"] for i in invoice["items"]] in (["10.000", "5.000"], ["10", "5"])  # oldest note first
         totals = invoice["totals"]
         assert (totals["taxable_base"], totals["vat_amount"], totals["total"]) == ("300.00", "12.00", "312.00")
@@ -76,7 +76,7 @@ class TestInvoiceDeliveryNotes:
         pending = client.get("/api/delivery-notes", params={"pending": True}).json()
         assert pending["total"] == 0
         invoiced = client.get(f"/api/delivery-notes/{first['id']}").json()
-        assert invoiced["invoice"]["invoice_number"] == "L-0001"
+        assert invoiced["invoice"]["invoice_number"] == "L-26-0001"
 
     def test_1_a_note_is_invoiced_once(self, client, session, issuer):
         """An invoiced note cannot be invoiced again (409) nor deleted (409)."""
@@ -93,7 +93,7 @@ class TestInvoiceDeliveryNotes:
         other = deliver(client, make_company(session, "Otro", **{**BILLING, "tax_id": "B22222222"}), product)
         assert invoice_notes(client, [one, other]).status_code == 422
         assert session.scalar(select(func.count()).select_from(m.Invoice)) == 0
-        assert invoice_notes(client, [one]).json()["invoice_number"] == "L-0001"
+        assert invoice_notes(client, [one]).json()["invoice_number"] == f"L-{date.today():%y}-0001"
 
     def test_3_voiding_the_invoice_frees_the_notes(self, client, session, issuer):
         """After voiding the invoice its notes are pending again and go into the next invoice."""
@@ -102,7 +102,7 @@ class TestInvoiceDeliveryNotes:
         invoice = invoice_notes(client, [note]).json()
         assert void(client, invoice).status_code == 200
         assert client.get(f"/api/delivery-notes/{note['id']}").json()["invoice"] is None
-        assert invoice_notes(client, [note]).json()["invoice_number"] == "L-0002"
+        assert invoice_notes(client, [note]).json()["invoice_number"] == f"L-{date.today():%y}-0002"
 
     def test_4_pending_note_can_be_deleted(self, client, session, issuer):
         """A pending note is deleted and no longer listed."""
@@ -135,3 +135,71 @@ class TestInvoiceDeliveryNotes:
     def test_7_config_offers_delivery_notes_for_trufa(self, client):
         """The invoice form learns which series have delivery notes."""
         assert client.get("/api/invoices/config").json()["delivery_note_types"] == ["Trufa"]
+
+
+class TestDeliverOrder:
+    """Tests for the delivery notes made from an order."""
+
+    def deliver_order(self, client, session, company, product, **overrides):
+        """Create an order of 5 kg and deliver it at 20 EUR/kg; return (order, note)."""
+        order = make_order(session, company, product)
+        note = deliver(client, company, product, order_id=str(order.id), lines=[order_line(order, product)], **overrides)
+        return order, note
+
+    def test_0_links_the_order_and_its_price(self, client, session, issuer):
+        """The order shows its note and gets the price with VAT; it cannot be delivered nor invoiced again."""
+        company, product = make_company(session, **BILLING), make_product(session)
+        order, note = self.deliver_order(client, session, company, product)
+        shown = client.get(f"/api/orders/{order.id}").json()
+        assert shown["delivery_note"]["id"] == note["id"] and shown["invoices"] == []
+        assert float(shown["items"][0]["agreed_unit_price_after_tax"]) == 20.8
+        body = {"invoice_type": "Trufa", "company_id": str(company.id), "order_id": str(order.id),
+                "lines": [order_line(order, product)]}
+        assert client.post("/api/delivery-notes", json=body).status_code == 409
+        assert client.post("/api/invoices", json=body).status_code == 409
+
+    def test_1_invoicing_creates_no_other_order(self, client, session, issuer):
+        """Two orders delivered and invoiced together: no new order, and both show the invoice."""
+        company, product = make_company(session, **BILLING), make_product(session)
+        pairs = [self.deliver_order(client, session, company, product) for _ in range(2)]
+        invoice = invoice_notes(client, [note for _, note in pairs]).json()
+        orders = client.get("/api/orders").json()
+        assert orders["total"] == 2
+        assert [[i["id"] for i in o["invoices"]] for o in orders["items"]] == [[invoice["id"]]] * 2
+
+    def test_2_mixed_with_a_note_without_order(self, client, session, issuer):
+        """Only the note made without an order gets a new one, with just its lines."""
+        company, product = make_company(session, **BILLING), make_product(session)
+        order, note = self.deliver_order(client, session, company, product)
+        loose = deliver(client, company, product, quantity="3")
+        assert invoice_notes(client, [note, loose]).status_code == 201
+        orders = client.get("/api/orders").json()["items"]
+        assert sorted([float(i["quantity"]) for i in o["items"]] for o in orders) == [[3.0], [5.0]]
+
+    def test_3_voiding_keeps_the_order(self, client, session, issuer):
+        """Voiding the invoice leaves the note pending and its order alive, ready to be invoiced again."""
+        company, product = make_company(session, **BILLING), make_product(session)
+        order, note = self.deliver_order(client, session, company, product)
+        assert void(client, invoice_notes(client, [note]).json()).status_code == 200
+        assert client.get(f"/api/orders/{order.id}").json()["status"] == "Nuevo"
+        assert invoice_notes(client, [note]).status_code == 201
+
+    def test_4_agreed_price_is_binding(self, client, session, issuer):
+        """A note with another price than the agreed one, or for another company, is refused."""
+        company, product = make_company(session, **BILLING), make_product(session)
+        order = make_order(session, company, product)
+        order.items[0].agreed_unit_price_after_tax = 30
+        session.commit()
+        body = {"invoice_type": "Trufa", "company_id": str(company.id), "order_id": str(order.id),
+                "lines": [order_line(order, product)]}
+        assert client.post("/api/delivery-notes", json=body).status_code == 422
+        other = make_company(session, "Otro", **{**BILLING, "tax_id": "B22222222"})
+        assert client.post("/api/delivery-notes", json={**body, "company_id": str(other.id)}).status_code == 422
+
+    def test_5_deleting_the_note_frees_the_order(self, client, session, issuer):
+        """Once its note is deleted the order can be delivered again."""
+        company, product = make_company(session, **BILLING), make_product(session)
+        order, note = self.deliver_order(client, session, company, product)
+        assert client.delete(f"/api/delivery-notes/{note['id']}").status_code == 204
+        assert client.get(f"/api/orders/{order.id}").json()["delivery_note"] is None
+        deliver(client, company, product, order_id=str(order.id), lines=[order_line(order, product)])

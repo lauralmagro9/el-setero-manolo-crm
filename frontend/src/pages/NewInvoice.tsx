@@ -123,8 +123,9 @@ function toPayload(v: Values): InvoicePayload {
 
 /** A delivery note with the same customer, date, notes and lines (prices without VAT) as the form. */
 const toDeliveryPayload = (p: InvoicePayload): DeliveryNotePayload => ({
-  invoice_type: p.invoice_type, delivery_date: p.issue_date, company_id: p.company_id, new_company: p.new_company, notes: p.notes,
-  lines: p.lines.map((l) => ({ product_id: l.product_id, description: l.description, unit: l.unit, quantity: l.quantity, unit_price: l.unit_price ?? '0' })),
+  invoice_type: p.invoice_type, delivery_date: p.issue_date, company_id: p.company_id, new_company: p.new_company,
+  order_id: p.order_id, notes: p.notes,
+  lines: p.lines.map((l) => ({ order_item_id: l.order_item_id, product_id: l.product_id, description: l.description, unit: l.unit, quantity: l.quantity, unit_price: l.unit_price ?? '0' })),
 })
 
 /** Result of saving a delivery note: customer, date, total and the PDF. */
@@ -315,7 +316,7 @@ export default function NewInvoicePage() {
   // An order fixes the customer: a company, or an individual
   const orderBanner = order && (
     <p className="mb-4 rounded-lg bg-primary-soft p-3 text-sm">
-      Factura del pedido de <b>{order.company?.name ?? 'un particular'}</b> del {formatDate(order.requested_at.slice(0, 10))}.
+      {chosen && deliveryNote ? 'Hoja de entrega' : 'Documento'} del pedido de <b>{order.company?.name ?? 'un particular'}</b> del {formatDate(order.requested_at.slice(0, 10))}.
     </p>
   )
 
@@ -327,8 +328,7 @@ export default function NewInvoicePage() {
     ]
     const truffle = config.data?.enabled_types.includes('Trufa') ?? false
     const kinds: Kind[] = order && !order.company_id ? ['vda'] : ['vda', 'reagp', ...(truffle ? ['trufa' as const] : [])]
-    // The sale of an order is invoiced straight away: delivery notes are only for new sales
-    const truffleNotes = !order && (config.data?.delivery_note_types.includes('Trufa') ?? false)
+    const truffleNotes = config.data?.delivery_note_types.includes('Trufa') ?? false
     const pickKind = (k: Kind) => {
       if (k === 'vda') choose({ reagp: false, buyer: 'particular' })
       else if (k === 'trufa' && !truffleNotes) choose({ reagp: false, buyer: 'empresa', type: 'Trufa' })

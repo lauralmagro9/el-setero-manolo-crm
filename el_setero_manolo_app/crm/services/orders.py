@@ -14,6 +14,7 @@ from ...utils import paginate
 from . import alerts as alerts_svc
 from . import deletion
 from . import interactions as interactions_svc
+from . import invoices as invoices_svc
 from . import payments as payments_svc
 from . import tasks as tasks_svc
 from .errors import InvalidReferenceError, NotFoundError
@@ -22,23 +23,37 @@ from .errors import InvalidReferenceError, NotFoundError
 def list_orders(
     session: Session,
     *,
-    status: e.OrderStatus | None = None,
+    statuses: list[e.OrderStatus] | None = None,
     company_id: uuid.UUID | None = None,
     contact_id: uuid.UUID | None = None,
     created_by_agent: bool | None = None,
+    product_id: uuid.UUID | None = None,
+    delivery_from: date | None = None,
+    delivery_to: date | None = None,
     page: int = 1,
     page_size: int = 25,
 ):
-    """Return (orders, total) matching the filters, newest request first."""
+    """Return (orders, total) matching the filters, newest request first.
+
+    `statuses` keeps the orders in any of them, `product_id` those with a line of the product, and
+    `delivery_from` / `delivery_to` (both included) those with a delivery date in the range.
+    """
     query = select(m.Order).order_by(m.Order.requested_at.desc(), m.Order.id)
-    if status:
-        query = query.where(m.Order.status == status)
+    if statuses:
+        query = query.where(m.Order.status.in_(statuses))
     if company_id:
         query = query.where(m.Order.company_id == company_id)
     if contact_id:
         query = query.where(m.Order.contact_id == contact_id)
     if created_by_agent is not None:
         query = query.where(m.Order.created_by_agent.is_(created_by_agent))
+    if product_id:
+        query = query.where(m.Order.id.in_(select(m.OrderItem.order_id).where(
+            m.OrderItem.product_id == product_id, m.OrderItem.deleted_at.is_(None))))
+    if delivery_from:
+        query = query.where(m.Order.requested_delivery_date >= delivery_from)
+    if delivery_to:
+        query = query.where(m.Order.requested_delivery_date <= delivery_to)
     return paginate(session, query, page, page_size)
 
 
@@ -55,7 +70,8 @@ def to_out(session: Session, orders: list[m.Order]) -> list[s.OrderOut]:
 
     Only the documents in force are listed: drafts and issued documents, not those converted into a
     REAGP receipt, rectified, replaced or voided; nor rectifications by differences, which are
-    collected on their original.
+    collected on their original. An order delivered with a delivery note also lists the invoice that
+    groups the note.
     """
     hidden = [status for status in e.NOT_COUNTED_STATUSES if status != e.InvoiceStatus.DRAFT]
     invoices = session.scalars(
@@ -66,14 +82,21 @@ def to_out(session: Session, orders: list[m.Order]) -> list[s.OrderOut]:
         )
         .order_by(m.Invoice.created_at, m.Invoice.id)
     ).unique().all()
-    paid = payments_svc.paid_invoice_ids(session, [i.id for i in invoices])
+    notes = {note.order_id: note for note in session.scalars(
+        select(m.DeliveryNote).where(m.DeliveryNote.order_id.in_([o.id for o in orders]))).unique()}
+    grouped = {order_id: invoices_svc.current_document(note.invoice)
+               for order_id, note in notes.items() if note.invoice is not None}
+    paid = payments_svc.paid_invoice_ids(session, [i.id for i in [*invoices, *grouped.values()]])
     result = []
     for order in orders:
         out = s.OrderOut.model_validate(order)
-        out.invoices = [
-            s.OrderInvoiceRef(id=i.id, invoice_number=i.invoice_number, paid=i.id in paid)
-            for i in invoices if i.order_id == order.id
-        ]
+        own = [i for i in invoices if i.order_id == order.id]
+        document = grouped.get(order.id)
+        if document is not None and document.status not in hidden and document not in own:
+            own.append(document)
+        out.invoices = [s.OrderInvoiceRef(id=i.id, invoice_number=i.invoice_number, paid=i.id in paid) for i in own]
+        if order.id in notes:
+            out.delivery_note = s.DeliveryNoteRef.model_validate(notes[order.id])
         result.append(out)
     return result
 

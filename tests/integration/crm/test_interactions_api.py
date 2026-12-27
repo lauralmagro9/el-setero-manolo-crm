@@ -72,6 +72,22 @@ class TestInteractions:
         """An unknown id returns 404."""
         assert client.get(f"/api/interactions/{uuid.uuid4()}").status_code == 404
 
+    def test_7_every_field_can_be_edited(self, client, session):
+        """Editing changes the texts, date, type and incident mark, and keeps the agent's status and the source."""
+        note = make_interaction(session, make_company(session), source="nota_de_voz", summary=None,
+                                transcript="quiere voletus", processing_status="procesada")
+        changes = {"transcript": "quiere boletus", "summary": "Pide boletus", "notes": "Llamar antes", "type": "Llamada",
+                   "direction": "Entrante", "occurred_at": "2026-12-01T10:30:00", "is_incident": True}
+        body = client.patch(f"/api/interactions/{note.id}", json=changes).json()
+        assert {k: body[k] for k in changes} == changes
+        assert (body["source"], body["processing_status"]) == ("nota_de_voz", "procesada")
+
+    def test_8_text_cannot_be_emptied(self, client, session):
+        """An interaction keeps some text: its summary or its transcript."""
+        item = make_interaction(session, make_company(session), summary="uno")
+        assert client.patch(f"/api/interactions/{item.id}", json={"summary": None}).status_code == 422
+        assert client.get(f"/api/interactions/{item.id}").json()["summary"] == "uno"
+
 
 class TestPrivateContactInteractions:
     """Tests for interactions with a contact that has no company."""
