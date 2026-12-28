@@ -195,8 +195,8 @@ export function useInvoice(id?: string) {
   return useQuery({ queryKey: ['invoices', 'detail', id], queryFn: () => api<Invoice>(`/invoices/${id}`), enabled: !!id })
 }
 
-export const previewInvoice = (lines: PreviewLinePayload[], invoice_type?: InvoiceType, reagp?: boolean) =>
-  api<InvoiceTotals>('/invoices/preview', { method: 'POST', json: { lines, invoice_type, reagp } })
+export const previewInvoice = (lines: PreviewLinePayload[], invoice_type?: InvoiceType, reagp?: boolean, vat_rate?: string) =>
+  api<InvoiceTotals>('/invoices/preview', { method: 'POST', json: { lines, invoice_type, reagp, vat_rate } })
 
 export const createInvoice = (data: InvoicePayload) =>
   api<Invoice>('/invoices', { method: 'POST', json: data })
@@ -285,6 +285,10 @@ export const createDeliveryNote = (data: DeliveryNotePayload) =>
 export const invoiceDeliveryNotes = (data: { delivery_note_ids: string[]; issue_date?: string | null; notes?: string | null }) =>
   api<Invoice>('/delivery-notes/invoice', { method: 'POST', json: data })
 
+/** Link a pending delivery note made without an order to the order it delivers. */
+export const linkDeliveryNoteOrder = (id: string, orderId: string) =>
+  api<DeliveryNote>(`/delivery-notes/${id}/order`, { method: 'PUT', json: { order_id: orderId } })
+
 export const deleteDeliveryNote = (id: string) => api<void>(`/delivery-notes/${id}`, { method: 'DELETE' })
 
 export const downloadDeliveryNotePdf = (note: DeliveryNote) =>
@@ -349,7 +353,7 @@ export interface OrderFilters {
   statuses?: OrderStatus[] // any of them; none: all
   company_id?: string; contact_id?: string; product_id?: string
   delivery_from?: string; delivery_to?: string // YYYY-MM-DD, both included
-  page?: number
+  page?: number; page_size?: number
 }
 
 export function useOrders(filters: OrderFilters) {

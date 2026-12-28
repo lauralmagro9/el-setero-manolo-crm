@@ -700,6 +700,30 @@ class TestInvoiceFromOrder:
         assert response.status_code == 201, response.text
         assert response.json()["totals"]["total"] == "300.00"
 
+    def test_9_truffle_orders_are_agreed_without_vat(self, client, session, issuer):
+        """An order agreed at 1060 EUR/kg is invoiced at 1060 plus 4 % VAT; the VAT is not taken off the price."""
+        product, company = make_product(session), billed_company(session)
+        order = make_order(session, company, product, quantity="0.106")
+        item = order.items[0]
+        item.agreed_unit_price_after_tax = 1060
+        session.commit()
+        data = {"invoice_type": "Trufa", "buyer_type": "empresa", "company_id": str(company.id), "order_id": str(order.id)}
+        sent = line(product, order_item_id=str(item.id), quantity="0.106", unit_price="1019.2308")
+        assert client.post("/api/invoices", json={**data, "lines": [sent]}).status_code == 422
+        response = client.post("/api/invoices", json={**data, "lines": [{**sent, "unit_price": "1060"}]})
+        assert response.status_code == 201, response.text
+        totals = response.json()["totals"]
+        assert (totals["taxable_base"], totals["vat_amount"], totals["total"]) == ("112.36", "4.49", "116.85")
+
+    def test_10_order_of_a_direct_truffle_invoice(self, client, session, issuer):
+        """The order created with a truffle invoice keeps the price without VAT too."""
+        product, company = make_product(session), billed_company(session)
+        client.post("/api/invoices", json={
+            "invoice_type": "Trufa", "buyer_type": "empresa", "company_id": str(company.id), "lines": [line(product, unit_price="20")]})
+        order = client.get("/api/orders").json()["items"][0]
+        assert float(order["items"][0]["agreed_unit_price_after_tax"]) == 20
+        assert client.get("/api/invoices/config").json()["base_price_types"] == ["Trufa"]
+
     def test_8_reagp_base_price_must_match_the_agreed_final_price(self, client, session, issuer):
         """Sending the agreed 30 as the base of a REAGP receipt would charge more: it is refused."""
         product, company = make_product(session), billed_company(session)

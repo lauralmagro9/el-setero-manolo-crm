@@ -200,18 +200,19 @@ def render_invoice_pdf(invoice: m.Invoice) -> bytes:
 
     cell, head = st["cell"], st["head"]
     with_vat = vat_rate > 0  # a series without VAT (e.g. VDA receipts) prints no VAT column or lines
-    titles = ["PRODUCTO", "DESCRIPCIÓN", "PRECIO<br/>UNIDAD", "CANTIDAD"] + (["IVA"] if with_vat else []) + ["PRECIO TOTAL"]
+    titles = ["PRODUCTO", "ESPECIE", "DESCRIPCIÓN", "PRECIO<br/>UNIDAD", "CANTIDAD"] + (["IVA"] if with_vat else []) + ["PRECIO TOTAL"]
     rows = [[Paragraph(t, head) for t in titles]]
     for item, amount in zip(invoice.items, amounts):
         rows.append([
             Paragraph(escape(item.product_name or ""), cell),
+            Paragraph(escape(item.species or ""), cell),
             Paragraph(escape(item.description), cell),
             Paragraph(f"{format_money(item.unit_price)}/{escape(item.unit)}", cell),
             Paragraph(f"{format_quantity(item.quantity)} {escape(item.unit)}", cell),
             *([Paragraph(f"{format_quantity(Decimal(item.tax_rate) * 100)}%", cell)] if with_vat else []),
             Paragraph(format_money(amount), cell),
         ])
-    fractions = (0.18, 0.27, 0.17, 0.14, 0.09, 0.15) if with_vat else (0.20, 0.32, 0.17, 0.14, 0.17)
+    fractions = (0.14, 0.17, 0.20, 0.15, 0.13, 0.07, 0.14) if with_vat else (0.16, 0.19, 0.22, 0.15, 0.13, 0.15)
     table = _grid(rows, [width * f for f in fractions])
     story += [table, Spacer(1, 0.6 * cm)]
 
@@ -342,16 +343,17 @@ def render_delivery_note_pdf(note: m.DeliveryNote) -> bytes:
     story += _parties(note, _delivery_issuer_block(note.invoice_type, delivery_date, st), st)
 
     cell, head = st["cell"], st["head"]
-    rows = [[Paragraph(t, head) for t in ("PRODUCTO", "DESCRIPCIÓN", "PRECIO<br/>UNIDAD", "CANTIDAD", "PRECIO TOTAL")]]
+    rows = [[Paragraph(t, head) for t in ("PRODUCTO", "ESPECIE", "DESCRIPCIÓN", "PRECIO<br/>UNIDAD", "CANTIDAD", "PRECIO TOTAL")]]
     for item, amount in zip(note.items, amounts.line_amounts):
         rows.append([
             Paragraph(escape(item.product_name or ""), cell),
+            Paragraph(escape(item.species or ""), cell),
             Paragraph(escape(item.description), cell),
             Paragraph(f"{format_money(item.unit_price)}/{escape(item.unit)}", cell),
             Paragraph(f"{format_quantity(item.quantity)} {escape(item.unit)}", cell),
             Paragraph(format_money(amount), cell),
         ])
-    story += [_grid(rows, [width * f for f in (0.20, 0.32, 0.17, 0.14, 0.17)]), Spacer(1, 0.6 * cm)]
+    story += [_grid(rows, [width * f for f in (0.16, 0.19, 0.22, 0.15, 0.13, 0.15)]), Spacer(1, 0.6 * cm)]
     totals = Table(
         [[Paragraph("Total", st["total"]), Paragraph(escape(format_money(amounts.total)), st["total"])]],
         colWidths=[width * 0.75, width * 0.25], hAlign="LEFT",

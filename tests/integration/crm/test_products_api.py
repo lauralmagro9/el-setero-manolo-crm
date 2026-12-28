@@ -27,10 +27,17 @@ class TestProducts:
         assert client.post("/api/products", json={**NEW_PRODUCT, "name": ""}).status_code == 422
         assert client.post("/api/products", json={k: v for k, v in NEW_PRODUCT.items() if k != "target_net_margin"}).status_code == 422
 
-    def test_2_duplicate_name_is_409(self, client, session):
-        """Two products cannot share a name."""
-        make_product(session, "Níscalos frescos")
+    def test_2_same_name_needs_another_species_or_description(self, client):
+        """A name can be repeated with another species or description, not with the same ones (409)."""
+        first = client.post("/api/products", json=NEW_PRODUCT)
+        assert first.status_code == 201
         assert client.post("/api/products", json=NEW_PRODUCT).status_code == 409
+        for change in ({"species": "Lactarius sanguifluus"}, {"description": "Extra"}, {"species": None}):
+            assert client.post("/api/products", json={**NEW_PRODUCT, **change}).status_code == 201
+            assert client.post("/api/products", json={**NEW_PRODUCT, **change}).status_code == 409
+        extra = client.get("/api/products", params={"search": "extra"}).json()
+        assert [p["description"] for p in extra] == ["Extra"]
+        assert client.patch(f"/api/products/{first.json()['id']}", json={"description": "Extra"}).status_code == 409
 
     def test_3_partial_update(self, client, session):
         """PATCH changes only what is sent and refuses nulls in required fields."""

@@ -67,7 +67,7 @@ def _raise_alert(
 
 
 def _open_demand(session: Session) -> dict:
-    """Return {product_id: (product name, kg requested and not reserved yet)} for the open orders."""
+    """Return {product_id: (product label, kg requested and not reserved yet)} for the open orders."""
     cfg = settings.agents.stock
     reserved = (
         select(m.LotAllocation.order_item_id, func.sum(m.LotAllocation.quantity).label("reserved"))
@@ -75,7 +75,7 @@ def _open_demand(session: Session) -> dict:
         .group_by(m.LotAllocation.order_item_id).subquery()
     )
     rows = session.execute(
-        select(m.OrderItem.product_id, m.Product.name, m.OrderItem.quantity,
+        select(m.OrderItem.product_id, m.Product, m.OrderItem.quantity,
                func.coalesce(reserved.c.reserved, 0))
         .join(m.Order, m.Order.id == m.OrderItem.order_id)
         .join(m.Product, m.Product.id == m.OrderItem.product_id)
@@ -83,8 +83,8 @@ def _open_demand(session: Session) -> dict:
         .where(m.Order.status.in_([e.OrderStatus(x) for x in cfg.open_order_statuses]))
     ).all()
     demand: dict = defaultdict(lambda: ["", Decimal(0)])
-    for product_id, name, quantity, already in rows:
-        demand[product_id][0] = name
+    for product_id, product, quantity, already in rows:
+        demand[product_id][0] = product.label
         demand[product_id][1] += max(Decimal(quantity) - Decimal(already), Decimal(0))
     return demand
 

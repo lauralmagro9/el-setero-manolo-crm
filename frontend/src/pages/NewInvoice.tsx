@@ -14,9 +14,9 @@ import {
 } from '@/lib/hooks'
 import {
   BUYER_TYPES, INVOICE_TYPES, type BuyerType, type Company, type DeliveryNote, type DeliveryNotePayload, type Invoice, type InvoicePayload, type InvoiceTotals,
-  type InvoiceType, type NewCompanyPayload, type Order,
+  type InvoiceType, type NewCompanyPayload, type Order, type Product,
 } from '@/lib/types'
-import { blankToNull, cn, formatDate, todayInput } from '@/lib/utils'
+import { blankToNull, cn, formatDate, productLabel, todayInput } from '@/lib/utils'
 
 const num = (v: string) => Number(v.replace(',', '.'))
 const positive = (v: string) => v.trim() !== '' && num(v) > 0
@@ -95,6 +95,9 @@ function TotalsBreakdown({ totals, emphasis, noVat }: { totals?: InvoiceTotals |
     </>
   )
 }
+
+/** The description proposed for a line: the one of the product, else its name. */
+const printedDescription = (p: Product) => p.description?.trim() || p.name
 
 /** The price typed in a line: the final one (what the customer pays) on a REAGP receipt, else the base one. */
 const linePrice = (reagp: boolean, price: string) => (reagp
@@ -221,7 +224,7 @@ export default function NewInvoicePage() {
     contact_id: from?.contact_id ?? '', invoice_type: 'VDA', buyer_type: 'empresa', reagp: false, traceability: true,
     issue_date: todayInput(), operation_date: todayInput(), notes: '',
     lines: from?.items.length
-      ? from.items.map((i) => ({ order_item_id: i.id, product_id: i.product_id, description: i.product_name, unit: i.unit, quantity: String(Number(i.quantity)), unit_price: '' }))
+      ? from.items.map((i) => ({ order_item_id: i.id, product_id: i.product_id, description: i.product_description || i.product_name, unit: i.unit, quantity: String(Number(i.quantity)), unit_price: '' }))
       : [{ ...emptyLine }],
   })
   const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: defaults(order) })
@@ -248,6 +251,8 @@ export default function NewInvoicePage() {
   }
   const liveTotals = valid.length > 0 ? live.data : undefined
 
+  const productOf = (id: string) => products.data?.find((p) => p.id === id)
+
   /** Order line behind an invoice line, when it has an agreed price (which cannot be changed here). */
   const agreedLine = (i: number) => order?.items.find((x) => x.id === lines[i]?.order_item_id && x.agreed_unit_price_after_tax)
 
@@ -270,11 +275,13 @@ export default function NewInvoicePage() {
     setValue('reagp', next.reagp)
     setValue('buyer_type', next.buyer)
     setValue('traceability', next.traceability ?? false)
-    // The order keeps what the customer pays. A REAGP receipt asks for exactly that; the others, the price without VAT
+    // The order keeps what the customer pays. A REAGP receipt asks for exactly that; the others, the price without
+    // VAT. Truffle orders are agreed without VAT: their price is used as it is and the VAT is added on top
+    const asAgreed = next.reagp || (config.data?.base_price_types.includes(type) ?? false)
     order?.items.forEach((item, i) => {
       if (item.agreed_unit_price_after_tax && form.getValues(`lines.${i}.order_item_id`) === item.id) {
         const agreed = Number(item.agreed_unit_price_after_tax)
-        setValue(`lines.${i}.unit_price`, String(Math.round((next.reagp ? agreed : agreed / (1 + nextRate)) * 10000) / 10000))
+        setValue(`lines.${i}.unit_price`, String(Math.round((asAgreed ? agreed : agreed / (1 + nextRate)) * 10000) / 10000))
       }
     })
     setChosen(true)
@@ -494,12 +501,17 @@ export default function NewInvoicePage() {
                       const p = products.data?.find((x) => x.id === e.target.value)
                       if (p) {
                         setValue(`lines.${i}.unit`, p.base_unit)
-                        if (!lines[i]?.description) setValue(`lines.${i}.description`, p.name, { shouldValidate: true })
+                        // The description proposed for the previous product is replaced; one typed by hand is kept
+                        const previous = products.data?.find((x) => x.id === lines[i]?.product_id)
+                        const typed = lines[i]?.description.trim()
+                        if (!typed || (previous && typed === printedDescription(previous))) {
+                          setValue(`lines.${i}.description`, printedDescription(p), { shouldValidate: true })
+                        }
                       }
                     },
                   })}>
                     <option value="" disabled>Elige un producto…</option>
-                    {products.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    {products.data?.map((p) => <option key={p.id} value={p.id}>{productLabel(p)}</option>)}
                   </Select>
                 </Field>
                 <Field label={deliveryNote ? 'Descripción *' : 'Descripción en la factura *'} error={errors.lines?.[i]?.description?.message}><Input {...register(`lines.${i}.description`)} /></Field>
@@ -561,11 +573,15 @@ export default function NewInvoicePage() {
               </div>
             ) : <p className="text-muted">Particular: ticket sin datos fiscales.</p>}
             <table className="w-full text-left">
-              <thead className="text-muted"><tr><th>Descripción</th><th className="text-right">Cant.</th><th className="text-right">{reviewing.reagp ? 'Precio final' : 'Precio'}</th><th className="text-right">{reviewing.reagp ? 'Base' : 'Total'}</th></tr></thead>
+              <thead className="text-muted"><tr><th>Producto</th><th className="text-right">Cant.</th><th className="text-right">{reviewing.reagp ? 'Precio final' : 'Precio'}</th><th className="text-right">{reviewing.reagp ? 'Base' : 'Total'}</th></tr></thead>
               <tbody>
                 {reviewing.lines.map((l, i) => (
                   <tr key={i} className="border-t border-border">
-                    <td className="py-1.5">{l.description}</td>
+                    <td className="py-1.5">
+                      {productOf(l.product_id)?.name}
+                      {productOf(l.product_id)?.species && <i className="block text-xs">{productOf(l.product_id)!.species}</i>}
+                      <span className="block text-xs text-muted">{l.description}</span>
+                    </td>
                     <td className="text-right">{l.quantity} {l.unit}</td>
                     <td className="text-right">{eur(l.final_unit_price ?? l.unit_price ?? 0)}</td>
                     <td className="text-right">{reviewTotals ? eur(reviewTotals.line_amounts[i]) : '…'}</td>

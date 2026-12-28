@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from 'lucide-react'
 import { useProducts } from '@/lib/hooks'
+import { productLabel } from '@/lib/utils'
 import { Button, Input, Select } from './ui'
 
 /** A line being edited: `id` is the existing order line (absent for new ones), `said` what the customer called the product. */
@@ -33,10 +34,10 @@ export default function ItemsEditor({ items, onChange, withPrice = false }: {
       {items.map((item, index) => (
         <div key={item.id ?? index} className="flex flex-col gap-1 rounded-lg border border-border p-2">
           {item.said && !item.product_id && <p className="text-xs text-muted">Dijo: «{item.said}»</p>}
-          <div className="grid grid-cols-[1fr_5rem_4rem_auto] items-center gap-2">
-            <Select aria-label="Producto" value={item.product_id} onChange={(e) => pick(index, e.target.value)}>
+          <div className="grid grid-cols-[1fr_5rem_auto] items-center gap-2">
+            <Select aria-label="Producto" className="col-span-full" value={item.product_id} onChange={(e) => pick(index, e.target.value)}>
               <option value="">Elige un producto…</option>
-              {products.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              {products.data?.map((p) => <option key={p.id} value={p.id}>{productLabel(p)}</option>)}
             </Select>
             <Input
               aria-label="Cantidad" type="number" min="0" step="0.001" inputMode="decimal" placeholder="Cant."

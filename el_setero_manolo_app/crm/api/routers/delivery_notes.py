@@ -62,6 +62,12 @@ def download_pdf(note_id: uuid.UUID, db: Session = Depends(get_db)):
     )
 
 
+@router.put("/{note_id}/order", response_model=s.DeliveryNoteOut)
+def link_order(note_id: uuid.UUID, data: s.DeliveryNoteOrderIn, db: Session = Depends(get_db)):
+    """Link a pending delivery note made without an order to the order it delivers."""
+    return svc.to_out(svc.link_order(db, note_id, data.order_id))
+
+
 @router.delete("/{note_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_delivery_note(note_id: uuid.UUID, db: Session = Depends(get_db)):
     """Delete a pending delivery note (an invoiced one cannot be deleted: 409)."""

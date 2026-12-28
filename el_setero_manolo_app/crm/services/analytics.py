@@ -49,6 +49,7 @@ def _kilos(session: Session, params: dict) -> s.KilosOut:
     Sold: lines of the documents that count, delivery notes still to be invoiced and orders delivered
     without any document. On order: orders neither delivered nor cancelled, without any document. The
     orders have no delivery timestamp: they are dated by their delivery date, else by their request.
+    Products that share their name are told apart by their species and description.
     """
     rows = _rows(session, f"""
         WITH line AS (
@@ -70,7 +71,9 @@ def _kilos(session: Session, params: dict) -> s.KilosOut:
               AND NOT EXISTS (SELECT 1 FROM invoice_balance b WHERE b.order_id = o.id AND b.stored_status = :counted)
               AND NOT EXISTS (SELECT 1 FROM delivery_note n WHERE n.order_id = o.id AND n.deleted_at IS NULL)
         )
-        SELECT COALESCE(p.name, l.product_name) AS product, l.company_id,
+        SELECT CASE WHEN EXISTS (SELECT 1 FROM product q WHERE q.name = p.name AND q.id <> p.id AND q.deleted_at IS NULL)
+                    THEN CONCAT_WS(' · ', p.name, NULLIF(p.species, ''), NULLIF(p.description, ''))
+                    ELSE COALESCE(p.name, l.product_name) END AS product, l.company_id,
                CASE WHEN l.company_id IS NULL THEN l.contact_id END AS contact_id,
                COALESCE(c.name, CASE WHEN l.company_id IS NULL THEN NULLIF(CONCAT_WS(' ', k.first_name, k.last_name), '') END,
                         :individuals) AS customer,

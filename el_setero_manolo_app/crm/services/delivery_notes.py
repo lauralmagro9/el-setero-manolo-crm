@@ -11,7 +11,7 @@ from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ... import enums as e
 from ... import models as m
@@ -76,11 +76,7 @@ def create_delivery_note(session: Session, data: s.DeliveryNoteCreate, created_b
             for index, line in enumerate(data.lines)
         ]
         if order:
-            # The order keeps what the customer pays: the price without VAT plus the one its invoice will add
-            factor = total_factor(invoices_svc.vat_rate(data.invoice_type), Decimal("0"), Decimal("0"))
-            finals = [(line.unit_price * factor).quantize(PRICE_STEP) for line in data.lines]
-            invoices_svc.link_order_lines(note.items, order, [line.order_item_id for line in data.lines], finals)
-            note.order = order
+            _link_lines(note, order, [line.order_item_id for line in data.lines])
         session.add(note)
         session.commit()
     except Exception:
@@ -105,7 +101,7 @@ def list_delivery_notes(
     page: int = 1, page_size: int = 25,
 ):
     """Return (delivery notes, total), newest first; `pending` keeps those not invoiced yet (False: the invoiced ones)."""
-    query = select(m.DeliveryNote).order_by(
+    query = select(m.DeliveryNote).options(selectinload(m.DeliveryNote.order)).order_by(
         m.DeliveryNote.delivery_date.desc(), m.DeliveryNote.created_at.desc(), m.DeliveryNote.id
     )
     if company_id:
@@ -113,6 +109,59 @@ def list_delivery_notes(
     if pending is not None:
         query = query.where(m.DeliveryNote.invoice_id.is_(None) if pending else m.DeliveryNote.invoice_id.is_not(None))
     return paginate(session, query, page, page_size)
+
+
+def link_order(session: Session, note_id: uuid.UUID, order_id: uuid.UUID) -> m.DeliveryNote:
+    """Link a pending delivery note made without an order to the order it delivers.
+
+    Both must be of the same company and share some product. The prices follow the rules of a note made
+    from the order: an agreed price must be the one of the note, and a missing one is taken from it.
+    """
+    # Same lock as when invoicing the note, so both cannot happen at once
+    session.execute(select(m.DeliveryNote.id).where(m.DeliveryNote.id == note_id).with_for_update())
+    note = get_delivery_note(session, note_id)
+    session.refresh(note)
+    try:
+        if note.invoice_id is not None:
+            raise ConflictError("Esta hoja de entrega ya está facturada: no se puede ligar a un pedido")
+        if note.order_id is not None:
+            raise ConflictError("Esta hoja de entrega ya está ligada a un pedido")
+        order = invoices_svc.order_to_document(session, order_id, note.company_id)
+        _link_lines(note, order, _matching_items(note, order))
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    logger.info("Delivery note %s linked to order %s", note.id, order.id)
+    tasks_svc.on_order_delivered(session, order_id)
+    return get_delivery_note(session, note_id)
+
+
+def _matching_items(note: m.DeliveryNote, order: m.Order) -> list[uuid.UUID | None]:
+    """The order line of each line of the note: a free one of its product, better with the same quantity."""
+    free, matches = list(order.items), []
+    for line in note.items:
+        same = [i for i in free if i.product_id == line.product_id]
+        item = next((i for i in same if i.quantity == line.quantity), same[0] if same else None)
+        if item is not None:
+            free.remove(item)
+        matches.append(item.id if item is not None else None)
+    if not any(matches):
+        raise InvalidReferenceError("La hoja de entrega y el pedido no tienen ningún producto en común")
+    return matches
+
+
+def _link_lines(note: m.DeliveryNote, order: m.Order, item_ids: list[uuid.UUID | None]) -> None:
+    """Link a note and its lines to an order and its lines (`item_ids`), at the prices agreed in it.
+
+    The order keeps what the customer pays (the price plus the VAT its invoice will add), except in the
+    series agreed without VAT, where both prices are the same.
+    """
+    rate = Decimal("0") if note.invoice_type in invoices_svc.base_price_types() else invoices_svc.vat_rate(note.invoice_type)
+    factor = total_factor(rate, Decimal("0"), Decimal("0"))
+    prices = [(Decimal(line.unit_price) * factor).quantize(PRICE_STEP) for line in note.items]
+    invoices_svc.link_order_lines(note.items, order, item_ids, prices)
+    note.order = order
 
 
 def delete_delivery_note(session: Session, note_id: uuid.UUID) -> None:

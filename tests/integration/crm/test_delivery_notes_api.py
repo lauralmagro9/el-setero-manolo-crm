@@ -147,12 +147,12 @@ class TestDeliverOrder:
         return order, note
 
     def test_0_links_the_order_and_its_price(self, client, session, issuer):
-        """The order shows its note and gets the price with VAT; it cannot be delivered nor invoiced again."""
+        """The order shows its note and gets its price, without VAT; it cannot be delivered nor invoiced again."""
         company, product = make_company(session, **BILLING), make_product(session)
         order, note = self.deliver_order(client, session, company, product)
         shown = client.get(f"/api/orders/{order.id}").json()
         assert shown["delivery_note"]["id"] == note["id"] and shown["invoices"] == []
-        assert float(shown["items"][0]["agreed_unit_price_after_tax"]) == 20.8
+        assert float(shown["items"][0]["agreed_unit_price_after_tax"]) == 20
         body = {"invoice_type": "Trufa", "company_id": str(company.id), "order_id": str(order.id),
                 "lines": [order_line(order, product)]}
         assert client.post("/api/delivery-notes", json=body).status_code == 409
@@ -196,6 +196,17 @@ class TestDeliverOrder:
         other = make_company(session, "Otro", **{**BILLING, "tax_id": "B22222222"})
         assert client.post("/api/delivery-notes", json={**body, "company_id": str(other.id)}).status_code == 422
 
+    def test_6_agreed_price_has_no_vat(self, client, session, issuer):
+        """An order agreed at 1060 EUR/kg is delivered at 1060 and its invoice adds the 4 % on top."""
+        company, product = make_company(session, **BILLING), make_product(session)
+        order = make_order(session, company, product, quantity="0.106")
+        order.items[0].agreed_unit_price_after_tax = 1060
+        session.commit()
+        note = deliver(client, company, product, order_id=str(order.id),
+                       lines=[order_line(order, product, "0.106", "1060")])
+        assert note["total"] == "112.36"
+        assert invoice_notes(client, [note]).json()["totals"]["total"] == "116.85"
+
     def test_5_deleting_the_note_frees_the_order(self, client, session, issuer):
         """Once its note is deleted the order can be delivered again."""
         company, product = make_company(session, **BILLING), make_product(session)
@@ -203,3 +214,58 @@ class TestDeliverOrder:
         assert client.delete(f"/api/delivery-notes/{note['id']}").status_code == 204
         assert client.get(f"/api/orders/{order.id}").json()["delivery_note"] is None
         deliver(client, company, product, order_id=str(order.id), lines=[order_line(order, product)])
+
+
+class TestLinkOrder:
+    """Tests for PUT /api/delivery-notes/{id}/order: a note made without its order."""
+
+    def link(self, client, note, order):
+        """Link `note` (API body) to `order`; return the response."""
+        return client.put(f"/api/delivery-notes/{note['id']}/order", json={"order_id": str(order.id)})
+
+    def test_0_the_order_shows_its_note(self, client, session, issuer):
+        """Once linked, both show each other, the order gets the price and invoicing creates no other order."""
+        company, product = make_company(session, **BILLING), make_product(session, species="Tuber melanosporum")
+        order, note = make_order(session, company, product), deliver(client, company, product, quantity="5")
+        assert note["order"] is None and note["items"][0]["species"] == "Tuber melanosporum"
+        response = self.link(client, note, order)
+        assert response.status_code == 200, response.text
+        assert response.json()["order"]["id"] == str(order.id)
+        assert client.get("/api/delivery-notes").json()["items"][0]["order"]["id"] == str(order.id)
+        shown = client.get(f"/api/orders/{order.id}").json()
+        assert shown["delivery_note"]["id"] == note["id"]
+        assert shown["items"][0]["product_species"] == "Tuber melanosporum"
+        assert float(shown["items"][0]["agreed_unit_price_after_tax"]) == 20
+        invoice = invoice_notes(client, [note]).json()
+        orders = client.get("/api/orders").json()
+        assert orders["total"] == 1 and orders["items"][0]["invoices"][0]["id"] == invoice["id"]
+
+    def test_1_agreed_price_is_binding(self, client, session, issuer):
+        """A note at another price than the agreed one is refused and stays unlinked; at the same one it is linked."""
+        company, product = make_company(session, **BILLING), make_product(session)
+        order = make_order(session, company, product)
+        order.items[0].agreed_unit_price_after_tax = 30
+        session.commit()
+        cheap = deliver(client, company, product, quantity="5")
+        assert self.link(client, cheap, order).status_code == 422
+        assert client.get(f"/api/orders/{order.id}").json()["delivery_note"] is None
+        assert self.link(client, deliver(client, company, product, quantity="5", unit_price="30"), order).status_code == 200
+
+    def test_2_only_a_free_order_of_the_same_company_and_product(self, client, session, issuer):
+        """Another company or product is refused (422), and so is linking a note or an order twice (409)."""
+        company, product = make_company(session, **BILLING), make_product(session)
+        other = make_company(session, "Otro", **{**BILLING, "tax_id": "B22222222"})
+        note = deliver(client, company, product)
+        assert self.link(client, note, make_order(session, other, product)).status_code == 422
+        assert self.link(client, note, make_order(session, company, make_product(session, "Otra"))).status_code == 422
+        order = make_order(session, company, product)
+        assert self.link(client, note, order).status_code == 200
+        assert self.link(client, note, make_order(session, company, product)).status_code == 409
+        assert self.link(client, deliver(client, company, product), order).status_code == 409
+
+    def test_3_not_once_invoiced(self, client, session, issuer):
+        """An invoiced note already has the order of its invoice."""
+        company, product = make_company(session, **BILLING), make_product(session)
+        note = deliver(client, company, product)
+        assert invoice_notes(client, [note]).status_code == 201
+        assert self.link(client, note, make_order(session, company, product)).status_code == 409

@@ -44,6 +44,28 @@ def vat_rate(invoice_type: e.InvoiceType | None = None) -> Decimal:
     return Decimal(str(settings.invoicing.vat_rate))
 
 
+def base_price_types() -> list[e.InvoiceType]:
+    """Series whose orders are agreed without VAT ([invoicing] base_price_types)."""
+    return [e.InvoiceType(value) for value in settings.invoicing.base_price_types]
+
+
+def vat_options() -> list[Decimal]:
+    """VAT rates an issued invoice can be corrected to ([invoicing.vat_correction])."""
+    return [Decimal(str(rate)) for rate in settings.invoicing.vat_correction.rates]
+
+
+def _corrected_vat(original: m.Invoice, wanted: Decimal | None) -> Decimal:
+    """VAT rate of the rectification of `original`: its own unless another allowed one is `wanted`."""
+    current = Decimal(original.items[0].tax_rate) if original.items else vat_rate(original.invoice_type)
+    if wanted is None or wanted == current:
+        return current
+    if current == 0:
+        raise InvalidReferenceError("Este documento no lleva IVA")
+    if wanted not in vat_options():
+        raise InvalidReferenceError("Tipo de IVA no válido")
+    return wanted
+
+
 def reagp_rates(invoice_type: e.InvoiceType | None, reagp_receipt: bool) -> tuple[Decimal, Decimal]:
     """Return (compensation, withholding) rates: the REAGP ones for a REAGP receipt, else zero."""
     if invoice_type == e.InvoiceType.VDA and reagp_receipt:
@@ -59,6 +81,8 @@ def get_config() -> s.InvoiceConfig:
         enabled_types=[t for t in e.InvoiceType if t.value in settings.invoicing.enabled_types],
         vat_rate=vat_rate(),
         vat_rates={t: vat_rate(t) for t in e.InvoiceType},
+        vat_options=vat_options(),
+        base_price_types=base_price_types(),
         compensation_rate=compensation,
         withholding_rate=withholding,
         weight_unit=settings.invoicing.reagp.weight_unit,
@@ -104,9 +128,10 @@ def preview_totals(
     lines: list[s.PreviewLineIn],
     invoice_type: e.InvoiceType | None = None,
     reagp: bool = False,
+    vat: Decimal | None = None,
 ) -> s.InvoiceTotals:
-    """Compute the amounts of some lines of a series without saving anything."""
-    rate = vat_rate(invoice_type)
+    """Compute the amounts of some lines of a series (at its VAT unless `vat`) without saving anything."""
+    rate = vat_rate(invoice_type) if vat is None else vat
     compensation, withholding = reagp_rates(invoice_type, reagp)
     resolve_base_prices(lines, rate, compensation, withholding)
     amounts = calculate_invoice_amounts([(l.quantity, l.unit_price) for l in lines], rate, compensation, withholding)
@@ -356,8 +381,14 @@ def _line_final(line: m.InvoiceItem, invoice: m.Invoice) -> Decimal:
     return (Decimal(line.unit_price) * factor).quantize(PRICE_STEP)
 
 
-def _final_prices(invoice: m.Invoice, finals: list[Decimal | None] | None = None) -> list[Decimal]:
-    """What the customer pays per unit on each line of `invoice`: the final price given, else `_line_final`."""
+def _order_prices(invoice: m.Invoice, finals: list[Decimal | None] | None = None) -> list[Decimal]:
+    """The price per unit that the order of `invoice` keeps for each line.
+
+    It is what the customer pays (the final price given, else `_line_final`), except in the series
+    agreed without VAT ([invoicing] base_price_types): there it is the base price.
+    """
+    if invoice.invoice_type in base_price_types():
+        return [Decimal(line.unit_price) for line in invoice.items]
     finals = finals or [None] * len(invoice.items)
     return [final if final is not None else _line_final(line, invoice) for line, final in zip(invoice.items, finals)]
 
@@ -370,7 +401,7 @@ def _build_order(
 
     `skip` holds the positions of the lines that already belong to another order.
 
-    The agreed price of each order line is what the customer pays (`_final_prices`).
+    The agreed price of each order line is the one of `_order_prices`.
     Invoice lines without product cannot be ordered and are left out.
     """
     order = m.Order(
@@ -379,7 +410,7 @@ def _build_order(
         requested_delivery_date=invoice.operation_date,
         status=e.OrderStatus(settings.invoicing.order_status),
     )
-    for index, (line, price) in enumerate(zip(invoice.items, _final_prices(invoice, finals))):
+    for index, (line, price) in enumerate(zip(invoice.items, _order_prices(invoice, finals))):
         if line.product_id is None or index in skip:
             continue
         line.order_item = m.OrderItem(
@@ -415,24 +446,24 @@ def order_to_document(
 
 def link_order_lines(
     lines: list[m.InvoiceItem] | list[m.DeliveryNoteItem], order: m.Order, item_ids: list[uuid.UUID | None],
-    finals: list[Decimal],
+    prices: list[Decimal],
 ) -> None:
     """Link the lines of an invoice or delivery note to those of the existing order it documents.
 
     `item_ids` names the order line of each line. A line without it takes a free order line of the
     same product that has no price yet. An agreed price is binding: the line must use it. An order line
-    without price gets the one of its line. `finals` is what the customer pays per unit on each line.
+    without price gets the one of its line. `prices` is the one to compare or keep on each line.
     """
     free = {item.id: item for item in order.items}
     links: list[tuple[m.InvoiceItem | m.DeliveryNoteItem, m.OrderItem, Decimal]] = []
-    for line, item_id, price in zip(lines, item_ids, finals):
+    for line, item_id, price in zip(lines, item_ids, prices):
         if item_id is None:
             continue
         item = free.pop(item_id, None)
         if item is None or item.product_id != line.product_id:
             raise InvalidReferenceError("Una línea del documento no corresponde a su línea del pedido")
         links.append((line, item, price))
-    for line, item_id, price in zip(lines, item_ids, finals):
+    for line, item_id, price in zip(lines, item_ids, prices):
         if item_id is not None:
             continue
         item = next((i for i in free.values()
@@ -455,9 +486,9 @@ def _link_order(
 ) -> None:
     """Attach an invoice to an existing order, linking its lines to the order's ones (`link_order_lines`).
 
-    Prices compared are what the customer pays (`_final_prices`): VAT and REAGP amounts included.
+    Prices compared are those of `_order_prices`: VAT and REAGP amounts included, but in truffle.
     """
-    link_order_lines(invoice.items, order, item_ids, _final_prices(invoice, finals))
+    link_order_lines(invoice.items, order, item_ids, _order_prices(invoice, finals))
     if contact_id:
         order.contact_id = contact_id
     invoice.order = order
@@ -1297,7 +1328,7 @@ def rectify_invoice(
 ) -> m.Invoice:
     """Rectify an issued document with the right lines and fiscal data (one transaction).
 
-    When the fiscal data changes it is by substitution: the rectifying document holds all the lines,
+    When the fiscal data or the VAT rate change it is by substitution: the rectifying document holds all the lines,
     the original (and its rectifications by differences) stays with status "rectificada" and the new
     one inherits its payments. When only prices or quantities change it is by differences: the
     rectifying document holds only the adjustment (`difference_lines`) and both count; it is collected
@@ -1330,14 +1361,16 @@ def rectify_invoice(
             data.customer_name or original.customer_name, data.customer_tax_id or original.customer_tax_id,
             data.customer_address or original.customer_address,
         )
-        by_substitution = fiscal != _fiscal(target)
+        tax_rate = _corrected_vat(original, data.vat_rate)
+        # A document has a single VAT rate, so another one cannot be issued as a difference
+        vat_changed = bool(original.items) and tax_rate != Decimal(original.items[0].tax_rate)
+        by_substitution = vat_changed or fiscal != _fiscal(target)
         products = {}
         for line in data.lines:
             product = session.get(m.Product, line.product_id)
             if product is None:
                 raise InvalidReferenceError("Producto no encontrado")
             products[line.product_id] = product
-        tax_rate = Decimal(original.items[0].tax_rate) if original.items else vat_rate(original.invoice_type)
         compensation, withholding = Decimal(original.compensation_rate or 0), Decimal(original.withholding_rate or 0)
         current = current_lines(original)
         holder = _traceability_holder(original)

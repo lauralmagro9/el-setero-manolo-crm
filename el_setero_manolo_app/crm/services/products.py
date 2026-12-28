@@ -12,13 +12,16 @@ from .errors import ConflictError, NotFoundError
 
 
 def list_products(session: Session, active_only: bool = True, search: str | None = None) -> list[m.Product]:
-    """Return the products ordered by name, by default only the active ones."""
-    query = select(m.Product).order_by(func.lower(m.Product.name))
+    """Return the products ordered by name, species and description, by default only the active ones."""
+    query = select(m.Product).order_by(
+        func.lower(m.Product.name), func.lower(m.Product.species).nulls_first(),
+        func.lower(m.Product.description).nulls_first(), m.Product.id,
+    )
     if active_only:
         query = query.where(m.Product.is_active)
     if search:
         like = f"%{search.strip()}%"
-        query = query.where(or_(m.Product.name.ilike(like), m.Product.species.ilike(like)))
+        query = query.where(or_(m.Product.name.ilike(like), m.Product.species.ilike(like), m.Product.description.ilike(like)))
     return list(session.scalars(query))
 
 
@@ -31,12 +34,12 @@ def get_product(session: Session, product_id: uuid.UUID) -> m.Product:
 
 
 def _save(session: Session) -> None:
-    """Commit, turning a duplicated name into ConflictError."""
+    """Commit, turning a duplicated name, species and description into ConflictError."""
     try:
         session.commit()
     except IntegrityError as exc:
         session.rollback()
-        raise ConflictError("Ya existe un producto con ese nombre") from exc
+        raise ConflictError("Ya existe un producto con ese nombre, especie y descripción") from exc
 
 
 def create_product(session: Session, data: s.ProductIn) -> m.Product:

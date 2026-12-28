@@ -2,17 +2,15 @@ import { Download, Plus, Search, Truck, Wallet } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import ContactPicker from '@/components/ContactPicker'
+import EmailStatusSelect from '@/components/EmailStatusSelect'
 import { FiscalChangedBadge, STATUS_TONE } from '@/components/InvoiceBadges'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Input, Modal, PageHeader, Select, Spinner, StatusSelect } from '@/components/ui'
 import {
-  downloadInvoicePdf, downloadTraceabilityPdf, resendInvoice, setInvoiceContact, setInvoiceEmailStatus, setInvoicePaid, useApiMutation, useInvoiceConfig,
+  downloadInvoicePdf, downloadTraceabilityPdf, setInvoiceContact, setInvoicePaid, useApiMutation, useInvoiceConfig,
   useInvoices,
 } from '@/lib/hooks'
-import { INVOICE_STATUS_LABELS, type EmailStatus, type Invoice, type InvoiceRef } from '@/lib/types'
+import { INVOICE_STATUS_LABELS, type Invoice, type InvoiceRef } from '@/lib/types'
 import { formatDate, formatMoney, fullName } from '@/lib/utils'
-
-const emailLabel: Record<EmailStatus, string> = { pending: 'Pendiente de envío', sent: 'Enviada', failed: 'Error de envío' }
-const emailTone = { pending: 'yellow', sent: 'green', failed: 'red' } as const
 
 /** Contact of a receipt to an individual, with the dialog to change it. */
 function ReceiptContact({ invoice }: { invoice: Invoice }) {
@@ -49,12 +47,8 @@ function Related({ label, doc }: { label: string; doc: InvoiceRef | null }) {
  */
 function Row({ invoice, asRow = false }: { invoice: Invoice; asRow?: boolean }) {
   const issued = invoice.status === 'emitida'
-  const resend = useApiMutation(() => resendInvoice(invoice.id))
   const payment = useApiMutation((paid: boolean) => setInvoicePaid(invoice.id, paid))
-  const marking = useApiMutation((sent: boolean) => setInvoiceEmailStatus(invoice.id, sent))
   const [error, setError] = useState<unknown>(null)
-  // Stays disabled until the server confirms that emailing is enabled
-  const emailEnabled = useInvoiceConfig().data?.email_enabled ?? false
   const date = invoice.issue_date && formatDate(invoice.issue_date)
   const linkStyle = 'text-primary underline-offset-2 hover:underline'
   const { company_id: companyId, contact } = invoice
@@ -89,21 +83,7 @@ function Row({ invoice, asRow = false }: { invoice: Invoice; asRow?: boolean }) 
       )}
     </>
   )
-  const emailStatus = (
-    <StatusSelect
-      aria-label={`Estado del envío de ${invoice.invoice_number}`} tone={emailTone[invoice.email_status]}
-      value={invoice.email_status} disabled={resend.isPending || marking.isPending}
-      onChange={(e) => (e.target.value === 'send' ? resend.mutate(undefined) : marking.mutate(e.target.value === 'sent'))}
-    >
-      <option value="pending">{emailLabel.pending}</option>
-      <option value="sent">{emailLabel.sent}</option>
-      {invoice.email_status === 'failed' && <option value="failed" disabled>{emailLabel.failed}</option>}
-      {/* The only choice that emails: the others just record the state */}
-      {invoice.email_status !== 'sent' && (
-        <option value="send" disabled={!emailEnabled}>{emailEnabled ? 'Enviar por correo ahora' : 'Enviar por correo (desactivado)'}</option>
-      )}
-    </StatusSelect>
-  )
+  const emailStatus = <EmailStatusSelect invoice={invoice} />
   // A rectification by differences is collected on the document it rectifies
   const paidStatus = invoice.rectification_type === 'diferencias' && invoice.rectified_invoice ? (
     <span className="text-xs text-muted">Se cobra en {(invoice.collected_on ?? invoice.rectified_invoice).invoice_number}</span>
@@ -131,7 +111,7 @@ function Row({ invoice, asRow = false }: { invoice: Invoice; asRow?: boolean }) 
   const problems = (
     <>
       {invoice.email_error && <p className="text-xs text-danger">{invoice.email_error}</p>}
-      <ErrorMessage error={resend.error ?? payment.error ?? marking.error ?? error} />
+      <ErrorMessage error={payment.error ?? error} />
     </>
   )
 

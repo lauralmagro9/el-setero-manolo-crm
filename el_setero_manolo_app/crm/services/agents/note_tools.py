@@ -172,7 +172,7 @@ def get_customer_orders(ctx: ToolContext, data: GetCustomerOrdersIn) -> Outcome:
         "requested_at": o.requested_at.date().isoformat(),
         "delivery_date": o.requested_delivery_date.isoformat() if o.requested_delivery_date else None,
         "invoiced": o.id in invoiced,
-        "lines": [{"line_id": str(i.id), "product_id": str(i.product_id), "product": i.product.name,
+        "lines": [{"line_id": str(i.id), "product_id": str(i.product_id), "product": i.product.label,
                    "quantity": str(i.quantity), "unit": i.unit} for i in o.items],
     } for o in orders]})
 
@@ -810,7 +810,7 @@ def describe_proposal(session: Session, proposal: m.AgentProposal) -> str:
         names = {}
         for line in data.get("lines", []):
             product = session.get(m.Product, uuid.UUID(line["product_id"]))
-            names[line["product_id"]] = f"{line['quantity']} {line.get('unit') or 'kg'} de {product.name if product else '?'}"
+            names[line["product_id"]] = f"{line['quantity']} {line.get('unit') or 'kg'} de {product.label if product else '?'}"
         return f"Cambiar las líneas de {_order_label(session, data.get('order_id'))}: {', '.join(names.values())}"
     if proposal.tool == "update_contact_details":
         contact = session.get(m.Contact, uuid.UUID(data["contact_id"])) if data.get("contact_id") else None

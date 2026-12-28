@@ -1,16 +1,63 @@
-import { Download, FileText, Plus } from 'lucide-react'
+import { Download, FileText, Link2, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import DeleteButton from '@/components/DeleteButton'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Field, Input, Modal, PageHeader, Select, Spinner, Textarea } from '@/components/ui'
-import { downloadDeliveryNotePdf, invoiceDeliveryNotes, useApiMutation, useDeliveryNotes } from '@/lib/hooks'
+import { downloadDeliveryNotePdf, invoiceDeliveryNotes, linkDeliveryNoteOrder, useApiMutation, useDeliveryNotes, useOrders } from '@/lib/hooks'
 import type { DeliveryNote } from '@/lib/types'
-import { formatDate, formatMoney, todayInput } from '@/lib/utils'
+import { formatDate, formatDateTime, formatMoney, productLabel, todayInput } from '@/lib/utils'
 
 const PAGE_SIZE = 100
 
-/** What a note carries, in one line: "2 kg Trufa negra, 1 kg Trufa blanca". */
-const goods = (note: DeliveryNote) => note.items.map((i) => `${Number(i.quantity)} ${i.unit} ${i.description}`).join(', ')
+/** Orders of the company offered to be linked to a note (the newest ones). */
+const ORDERS_OFFERED = 100
+
+/** The lines of a note: quantity, product, species and description (unless it only repeats the name). */
+function Goods({ note }: { note: DeliveryNote }) {
+  return (
+    <ul className="text-sm">
+      {note.items.map((i) => (
+        <li key={i.id}>
+          {Number(i.quantity)} {i.unit} · {i.product_name ?? i.description}
+          {i.species && <> · <i>{i.species}</i></>}
+          {i.product_name && i.description !== i.product_name && ` · ${i.description}`}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** Choose the order that a note made without one delivers. */
+function LinkOrderDialog({ note, onClose }: { note: DeliveryNote; onClose: () => void }) {
+  const { data, isLoading, error } = useOrders({ company_id: note.company_id, page_size: ORDERS_OFFERED })
+  const link = useApiMutation((orderId: string) => linkDeliveryNoteOrder(note.id, orderId))
+  const products = new Set(note.items.map((i) => i.product_id))
+  const orders = data?.items.filter((o) => o.status !== 'Cancelado' && !o.delivery_note && o.invoices.length === 0
+    && o.items.some((i) => products.has(i.product_id)))
+  return (
+    <Modal title="Ligar a un pedido" onClose={onClose}>
+      <div className="flex flex-col gap-3 text-sm">
+        <p>¿Qué pedido de <b>{note.customer_name}</b> entrega la hoja del {formatDate(note.delivery_date)}?</p>
+        {isLoading && <Spinner />}
+        {orders?.length === 0 && <EmptyState>No hay pedidos de esta empresa con estos productos y sin factura ni hoja de entrega.</EmptyState>}
+        {orders?.map((o) => (
+          <button key={o.id} type="button" disabled={link.isPending} onClick={() => link.mutate(o.id, { onSuccess: onClose })}
+            className="rounded-lg border border-border p-3 text-left hover:bg-primary-soft">
+            <span className="font-semibold">Pedido del {formatDateTime(o.requested_at)}</span>
+            {o.items.map((i) => (
+              <span key={i.id} className="block text-muted">
+                {Number(i.quantity)} {i.unit} · {productLabel({ name: i.product_name, species: i.product_species, description: i.product_description })}
+                {i.agreed_unit_price_after_tax && ` · ${formatMoney(i.agreed_unit_price_after_tax)}/${i.unit}`}
+              </span>
+            ))}
+          </button>
+        ))}
+        <ErrorMessage error={error ?? link.error} />
+        {link.error && <p className="text-muted">Si el precio de la hoja no es el acordado, bórrala y créala de nuevo desde el pedido.</p>}
+      </div>
+    </Modal>
+  )
+}
 
 /** Issue date and notes of the invoice that groups the selected delivery notes. */
 function InvoiceDialog({ notes, onClose }: { notes: DeliveryNote[]; onClose: () => void }) {
@@ -47,6 +94,7 @@ function InvoiceDialog({ notes, onClose }: { notes: DeliveryNote[]; onClose: () 
 /** One delivery note: checkbox (pending ones), date, customer, goods, total, state and actions. */
 function NoteRow({ note, checked, disabled, onToggle }: { note: DeliveryNote; checked: boolean; disabled: boolean; onToggle: () => void }) {
   const [error, setError] = useState<unknown>(null)
+  const [linking, setLinking] = useState(false)
   const pending = note.invoice === null
   return (
     <Card className="flex flex-col gap-2">
@@ -60,7 +108,7 @@ function NoteRow({ note, checked, disabled, onToggle }: { note: DeliveryNote; ch
             <Link to={`/crm/empresas/${note.company_id}`} className="text-primary hover:underline">{note.customer_name}</Link>
             <span className="font-normal text-muted"> · {formatDate(note.delivery_date)}</span>
           </p>
-          <p className="text-sm">{goods(note)}</p>
+          <Goods note={note} />
           {note.notes && <p className="text-xs whitespace-pre-wrap text-muted">{note.notes}</p>}
         </div>
         <div className="flex flex-col items-end gap-1">
@@ -72,7 +120,11 @@ function NoteRow({ note, checked, disabled, onToggle }: { note: DeliveryNote; ch
         {pending
           ? <Badge tone="yellow">Pendiente de facturar</Badge>
           : <Link to={`/crm/facturas/${note.invoice!.id}`}><Badge tone="green">Facturada en {note.invoice!.invoice_number}</Badge></Link>}
+        {note.order && <Link to="/crm/pedidos"><Badge>Pedido del {formatDate(note.order.requested_at.slice(0, 10))}</Badge></Link>}
         <span className="flex-1" />
+        {pending && !note.order && (
+          <Button variant="outline" className="min-h-9" onClick={() => setLinking(true)}><Link2 className="size-4" /> Ligar a un pedido</Button>
+        )}
         <Button variant="outline" className="min-h-9" onClick={() => downloadDeliveryNotePdf(note).catch(setError)}><Download className="size-4" /> PDF</Button>
         {pending && (
           <DeleteButton iconOnly path={`/delivery-notes/${note.id}`} label="Borrar hoja de entrega"
@@ -80,6 +132,7 @@ function NoteRow({ note, checked, disabled, onToggle }: { note: DeliveryNote; ch
         )}
       </div>
       <ErrorMessage error={error} />
+      {linking && <LinkOrderDialog note={note} onClose={() => setLinking(false)} />}
     </Card>
   )
 }

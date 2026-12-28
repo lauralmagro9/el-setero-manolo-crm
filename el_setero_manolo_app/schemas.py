@@ -693,6 +693,7 @@ class InvoicePreviewIn(BaseModel):
 
     invoice_type: e.InvoiceType | None = None
     reagp: bool = False
+    vat_rate: Decimal | None = Field(default=None, ge=0, lt=1)  # instead of the one of the series
     lines: list[PreviewLineIn] = Field(min_length=1)
 
 
@@ -806,8 +807,8 @@ class InvoiceVoidIn(BaseModel):
 class InvoiceRectifyIn(BaseModel):
     """A rectifying document, given with the right lines and fiscal data of the original.
 
-    When the customer's fiscal data changes (only documents to a company; it defaults to the one of
-    the original) it is a rectification by substitution: the original becomes "rectificada". Otherwise it
+    When the VAT rate or the customer's fiscal data change (only documents to a company; they default to
+    the ones of the original) it is a rectification by substitution: the original becomes "rectificada". Otherwise it
     is by differences: only the adjustment is issued and the original keeps counting. `update_client`
     also saves the new data in the company record.
     """
@@ -817,6 +818,7 @@ class InvoiceRectifyIn(BaseModel):
     issue_date: date | None = None
     operation_date: date | None = None  # defaults to the one of the original
     notes: str | None = None
+    vat_rate: Decimal | None = None  # one of [invoicing.vat_correction] rates
     customer_name: str | None = Field(default=None, min_length=1, max_length=200)
     customer_tax_id: str | None = Field(default=None, min_length=1, max_length=30)
     customer_address: str | None = Field(default=None, min_length=1, max_length=300)
@@ -906,6 +908,8 @@ class InvoiceConfig(BaseModel):
     enabled_types: list[e.InvoiceType]
     vat_rate: Decimal  # default rate
     vat_rates: dict[e.InvoiceType, Decimal]  # rate of each series (0 = no VAT)
+    base_price_types: list[e.InvoiceType]  # series whose orders are agreed without VAT
+    vat_options: list[Decimal]  # rates an issued invoice can be corrected to
     compensation_rate: Decimal  # REAGP receipts (VDA to a company)
     withholding_rate: Decimal
     weight_unit: str  # unit every line of a REAGP receipt must use
@@ -1044,10 +1048,24 @@ class DeliveryNoteLineOut(ORMModel):
     id: uuid.UUID
     product_id: uuid.UUID | None
     product_name: str | None
+    species: str | None
     description: str
     unit: str
     quantity: Decimal
     unit_price: Decimal
+
+
+class DeliveryNoteOrderRef(ORMModel):
+    """The order that a delivery note delivers."""
+
+    id: uuid.UUID
+    requested_at: datetime
+
+
+class DeliveryNoteOrderIn(BaseModel):
+    """The existing order to link a delivery note to."""
+
+    order_id: uuid.UUID
 
 
 class DeliveryNoteOut(ORMModel):
@@ -1057,6 +1075,7 @@ class DeliveryNoteOut(ORMModel):
     invoice_type: e.InvoiceType
     company_id: uuid.UUID
     order_id: uuid.UUID | None
+    order: DeliveryNoteOrderRef | None = None
     delivery_date: date
     customer_name: str | None
     customer_tax_id: str | None
@@ -1119,6 +1138,8 @@ class OrderItemOut(ORMModel):
     id: uuid.UUID
     product_id: uuid.UUID
     product_name: str
+    product_species: str | None = None
+    product_description: str | None = None
     quantity: Decimal
     unit: str
     notes: str | None
@@ -1127,10 +1148,11 @@ class OrderItemOut(ORMModel):
     @model_validator(mode="before")
     @classmethod
     def _product_name(cls, value):
-        """Fill the product name from the related product when built from an ORM object."""
+        """Fill the product name, species and description from the related product when built from an ORM object."""
         if hasattr(value, "product"):
             return {
                 "id": value.id, "product_id": value.product_id, "product_name": value.product.name,
+                "product_species": value.product.species, "product_description": value.product.description,
                 "quantity": value.quantity, "unit": value.unit, "notes": value.notes,
                 "agreed_unit_price_after_tax": value.agreed_unit_price_after_tax,
             }

@@ -280,6 +280,45 @@ class TestRectifyByDifferences:
         assert detail(client, first)["chain_end"] is None
 
 
+class TestRectifyVat:
+    """Tests for POST /api/invoices/{id}/rectify with another VAT rate."""
+
+    def test_0_replaces_the_invoice_at_the_new_rate(self, client, session, issuer):
+        """10 kg at 20 EUR go from 4 % to 10 %: a full document at 220 EUR replaces the original."""
+        product, company = make_product(session), make_company(session, **BILLING)
+        invoice = issue_invoice(client, product, invoice_type="Trufa", buyer_type="empresa", company_id=str(company.id))
+        assert invoice["totals"]["total"] == "208.00"
+        client.put(f"/api/invoices/{invoice['id']}/payment", json={"paid": True})
+        response = rectify(client, invoice, [kg_line(product)], vat_rate="0.10")
+        assert response.status_code == 201, response.text
+        body = response.json()
+        assert body["rectification_type"] == "sustitucion" and body["invoice_number"].startswith("LR-")
+        assert (float(body["totals"]["vat_rate"]), body["totals"]["vat_amount"], body["totals"]["total"]) == (0.1, "20.00", "220.00")
+        assert detail(client, invoice)["status"] == "rectificada"
+        # A later correction keeps the new rate
+        later = rectify(client, body, [kg_line(product, "11")]).json()
+        assert later["rectification_type"] == "diferencias" and later["totals"]["total"] == "22.00"
+
+    def test_1_the_same_rate_is_no_change(self, client, session, issuer):
+        """Sending the rate it already has, with the same lines, leaves nothing to rectify."""
+        product, company = make_product(session), make_company(session, **BILLING)
+        invoice = issue_invoice(client, product, invoice_type="Trufa", buyer_type="empresa", company_id=str(company.id))
+        assert rectify(client, invoice, [kg_line(product)], vat_rate="0.04").status_code == 422
+
+    def test_2_refused_rates(self, client, session, issuer):
+        """Only the configured rates are accepted, and never on a document without VAT."""
+        product, company = make_product(session), make_company(session, **BILLING)
+        invoice = issue_invoice(client, product, invoice_type="Trufa", buyer_type="empresa", company_id=str(company.id))
+        assert rectify(client, invoice, [kg_line(product)], vat_rate="0.07").status_code == 422
+        assert rectify(client, issue_invoice(client, product), [kg_line(product)], vat_rate="0.10").status_code == 422
+
+    def test_3_preview_at_another_rate(self, client):
+        """The preview totals the lines at the rate given instead of the one of the series."""
+        body = client.post("/api/invoices/preview", json={
+            "invoice_type": "Trufa", "vat_rate": "0.10", "lines": [{"quantity": "10", "unit_price": "20"}]}).json()
+        assert body["total"] == "220.00"
+
+
 class TestRectifyBySubstitution:
     """Tests for POST /api/invoices/{id}/rectify when the customer's fiscal data changes."""
 

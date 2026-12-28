@@ -55,3 +55,9 @@ def get_order(order_id: uuid.UUID, db: Session = Depends(get_db)):
 def update_order(order_id: uuid.UUID, data: s.OrderUpdate, db: Session = Depends(get_db)):
     """Edit an order: customer and contact, delivery date, status or notes."""
     return svc.to_out(db, [svc.update_order(db, order_id, data)])[0]
+
+
+@router.delete("/{order_id}", status_code=http_status.HTTP_204_NO_CONTENT)
+def delete_order(order_id: uuid.UUID, db: Session = Depends(get_db)):
+    """Delete an order (soft delete); 409 when it has an invoice in force or a delivery note."""
+    svc.delete_order(db, order_id)

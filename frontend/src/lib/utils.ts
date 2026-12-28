@@ -56,3 +56,17 @@ const EURO = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR'
 export function formatMoney(value: string | number): string {
   return EURO.format(Number(value))
 }
+
+/** A fraction as a percentage: 0.04 -> "4 %". */
+export function formatPercent(fraction: string | number): string {
+  return `${(Number(fraction) * 100).toLocaleString('es-ES', { maximumFractionDigits: 2 })} %`
+}
+
+const MAX_LABEL_DESCRIPTION = 60
+
+/** Name, species and (shortened) description of a product: tells apart the ones that share their name. */
+export function productLabel(p: { name: string; species?: string | null; description?: string | null }): string {
+  const text = p.description?.replace(/\s+/g, ' ').trim()
+  const short = text && text.length > MAX_LABEL_DESCRIPTION ? `${text.slice(0, MAX_LABEL_DESCRIPTION)}…` : text
+  return [p.name, p.species, short].filter(Boolean).join(' · ')
+}

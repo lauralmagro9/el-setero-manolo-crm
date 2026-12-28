@@ -2,6 +2,7 @@ import { X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useCompanies, useProducts, type OrderFilters as Filters } from '@/lib/hooks'
 import { ORDER_STATUSES, type OrderStatus } from '@/lib/types'
+import { productLabel } from '@/lib/utils'
 import { ORDER_TONE } from './orderTone'
 import { Button, Field, Input, Select, ToggleChip } from './ui'
 
@@ -62,7 +63,7 @@ export default function OrderFilters({ value, onChange }: { value: Filters; onCh
         <Field label="Producto">
           <Select value={value.product_id ?? ''} onChange={(e) => set({ product_id: e.target.value })}>
             <option value="">Todos</option>
-            {products.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {products.data?.map((p) => <option key={p.id} value={p.id}>{productLabel(p)}</option>)}
           </Select>
         </Field>
         <Field label="Entrega desde"><Input type="date" value={value.delivery_from ?? ''} onChange={(e) => set({ delivery_from: e.target.value })} /></Field>

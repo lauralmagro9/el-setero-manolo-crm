@@ -406,3 +406,23 @@ class TestPrivateCustomer:
         assert response.status_code in (200, 201), response.text
         [order] = orders(session)
         assert order.company_id is None and order.contact_id == contact.id
+
+
+class TestSameNameProducts:
+    """Tests for products that share their name and differ in species."""
+
+    def test_0_species_decides_and_the_name_alone_is_doubtful(self, session, scripted_llm):
+        """"trufa" leaves a draft naming both; "trufa melanosporum" makes the order of that one."""
+        make_contact(session, make_company(session, "Restaurante X"), "Alberto")
+        black = make_product(session, "Trufa", species="Tuber melanosporum")
+        make_product(session, "Trufa", species="Tuber aestivum")
+        doubtful = make_voice_note(session)
+        order_agent.process_interaction(session, doubtful.id, scripted_llm(extraction(contact="Alberto", items=[("trufa", 1)])))
+        assert orders(session) == []
+        [draft] = session.scalars(select(m.OrderDraft)).unique().all()
+        assert "Trufa · Tuber melanosporum" in draft.reason and "Trufa · Tuber aestivum" in draft.reason
+        clear = make_voice_note(session)
+        order_agent.process_interaction(
+            session, clear.id, scripted_llm(extraction(contact="Alberto", items=[("trufa melanosporum", 1)])))
+        [order] = orders(session)
+        assert order.items[0].product_id == black.id

@@ -17,7 +17,7 @@ from . import interactions as interactions_svc
 from . import invoices as invoices_svc
 from . import payments as payments_svc
 from . import tasks as tasks_svc
-from .errors import InvalidReferenceError, NotFoundError
+from .errors import ConflictError, InvalidReferenceError, NotFoundError
 
 
 def list_orders(
@@ -195,7 +195,7 @@ def notify_note_processed(session: Session, interaction: m.Interaction, order_id
     elif contact_name:
         parts[0] += f" ({contact_name})"
     if order:
-        lines = ", ".join(f"{i.quantity.normalize():f} {i.unit} de {i.product.name}" for i in order.items)
+        lines = ", ".join(f"{i.quantity.normalize():f} {i.unit} de {i.product.label}" for i in order.items)
         delivery = f"{order.requested_delivery_date:%d/%m/%Y}" if order.requested_delivery_date else "sin fecha"
         parts.append(f"Pedido creado: {lines} (entrega: {delivery}).")
     alerts_svc.create_alert(
@@ -258,3 +258,20 @@ def update_order(session: Session, order_id: uuid.UUID, data: s.OrderUpdate) -> 
     if status_changed:
         tasks_svc.on_order_status(session, order)
     return order
+
+
+def delete_order(session: Session, order_id: uuid.UUID) -> None:
+    """Soft-delete an order with its lines, reservations, tasks and alerts.
+
+    Refused while an invoice in force or a delivery note documents it. Voided documents do not
+    count: they stay, without the order.
+    """
+    # Same lock as when invoicing or delivering the order, so both cannot happen at once
+    session.execute(select(m.Order.id).where(m.Order.id == order_id).with_for_update())
+    out = to_out(session, [get_order(session, order_id)])[0]
+    if out.invoices:
+        numbers = ", ".join(i.invoice_number or "en borrador" for i in out.invoices)
+        raise ConflictError(f"No se puede borrar: el pedido tiene factura ({numbers}). Anúlala antes")
+    if out.delivery_note:
+        raise ConflictError("No se puede borrar: el pedido tiene una hoja de entrega. Bórrala antes")
+    deletion.delete_record(session, m.Order, order_id)

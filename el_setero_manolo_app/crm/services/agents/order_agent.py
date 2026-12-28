@@ -234,7 +234,7 @@ def _resolve_item(toolbox: OrderToolbox, item: s.ExtractedItem) -> tuple[dict, l
     if len(top) == 1:
         product_id = top[0]["product_id"]
     elif top:
-        problems.append(f"«{name}» podría ser {', '.join(c['name'] for c in top)}")
+        problems.append(f"«{name}» podría ser {', '.join(c['label'] for c in top)}")
     else:
         problems.append(f"no encuentro el producto «{name}»")
     quantity = item.quantity if item.quantity and item.quantity > 0 else None

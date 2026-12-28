@@ -2,19 +2,22 @@ import { useQuery } from '@tanstack/react-query'
 import { Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import {
-  addPayment, convertToReagp, deletePayment, previewInvoice, rectifyInvoice, useApiMutation, useCompanies, voidInvoice,
+  addPayment, convertToReagp, deletePayment, previewInvoice, rectifyInvoice, useApiMutation, useCompanies, useInvoiceConfig, voidInvoice,
 } from '@/lib/hooks'
 import { PAYMENT_METHODS, type FiscalData, type Invoice, type InvoiceLinePayload, type InvoiceTotals, type PaymentMethod } from '@/lib/types'
-import { formatDate, formatDateTime, formatMoney } from '@/lib/utils'
+import { formatDate, formatDateTime, formatMoney, formatPercent } from '@/lib/utils'
 import { Button, ErrorMessage, Field, Input, Modal, Select, Textarea } from './ui'
 
-/** Base, REAGP amounts and total of some lines, as the server will compute them. */
+/** Base, VAT, REAGP amounts and total of some lines, as the server will compute them. */
 export function Totals({ totals, before }: { totals?: InvoiceTotals; before?: number }) {
   if (!totals) return null
   const reagp = Number(totals.compensation_rate) > 0
   return (
     <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 rounded-lg bg-primary-soft p-3 text-sm">
       <dt>Base</dt><dd className="text-right">{formatMoney(totals.taxable_base)}</dd>
+      {Number(totals.vat_rate) > 0 && (
+        <><dt>IVA ({formatPercent(totals.vat_rate)})</dt><dd className="text-right">{formatMoney(totals.vat_amount)}</dd></>
+      )}
       {reagp && (
         <>
           <dt>Compensación REAGP</dt><dd className="text-right">+{formatMoney(totals.compensation_amount)}</dd>
@@ -118,6 +121,17 @@ export function VoidDialog({ invoice, onClose }: { invoice: Invoice; onClose: ()
   )
 }
 
+/** Dropdown with the VAT rates a document can be corrected to (and the one it has). */
+export function VatSelect({ value, current, onChange }: { value: string; current: string; onChange: (rate: string) => void }) {
+  const options = useInvoiceConfig().data?.vat_options ?? []
+  const rates = [...new Set([...options, current].map(Number))].sort((a, b) => a - b)
+  return (
+    <Select aria-label="IVA aplicado" value={Number(value)} onChange={(e) => onChange(e.target.value)}>
+      {rates.map((rate) => <option key={rate} value={rate}>{formatPercent(rate)}</option>)}
+    </Select>
+  )
+}
+
 type LineDraft = InvoiceLinePayload & { unit_price: string }
 
 /** Fiscal data printed on a document. */
@@ -127,12 +141,12 @@ const printed = (invoice: Invoice): FiscalData => ({
 
 /**
  * Issues a rectifying document with the right lines and, for a document to a company, the right fiscal
- * data (`fiscal`, pre-filled with what it printed). When the fiscal data changes it is by substitution
+ * data (`fiscal`, pre-filled with what it printed) or VAT rate (`vat`). When any of these two changes it is by substitution
  * (the original stays as "rectificada"); otherwise by differences (only the adjustment is issued and the
  * original keeps counting). The lines start as they stand with the earlier differences applied.
  */
-export function RectifyDialog({ invoice, fiscal, onClose, onDone }: {
-  invoice: Invoice; fiscal?: FiscalData; onClose: () => void
+export function RectifyDialog({ invoice, fiscal, vat, onClose, onDone }: {
+  invoice: Invoice; fiscal?: FiscalData; vat?: string; onClose: () => void
   /** Called with the rectifying document once issued (e.g. to open it). */
   onDone?: (rectifying: Invoice) => void
 }) {
@@ -149,18 +163,22 @@ export function RectifyDialog({ invoice, fiscal, onClose, onDone }: {
     product_id: l.product_id ?? '', description: l.description, unit: l.unit, quantity: l.quantity,
     unit_price: reagp ? String(Math.round(Number(l.unit_price) * factor * 100) / 100) : l.unit_price,
   })))
-  const byDifferences = !fiscalChanged
+  const currentVat = invoice.totals?.vat_rate ?? '0'
+  const [vatRate, setVatRate] = useState(vat ?? currentVat)
+  const vatChanged = Number(vatRate) !== Number(currentVat)
+  const byDifferences = !fiscalChanged && !vatChanged
   // What the customer owes now: the document with its earlier rectifications by differences
   const current = Number(invoice.current_total ?? invoice.due_amount)
   const valid = lines.length > 0 && lines.every((l) => l.product_id && Number(l.quantity) > 0 && Number(l.unit_price) >= 0)
   const price = (value?: string | null) => (reagp ? { unit_price: null, final_unit_price: value } : { unit_price: value, final_unit_price: null })
   const preview = useQuery({
-    queryKey: ['invoice-preview', invoice.invoice_type, reagp, lines],
-    queryFn: () => previewInvoice(lines.map((l) => ({ quantity: l.quantity, ...price(l.unit_price) })), invoice.invoice_type, reagp),
+    queryKey: ['invoice-preview', invoice.invoice_type, reagp, lines, vatRate],
+    queryFn: () => previewInvoice(lines.map((l) => ({ quantity: l.quantity, ...price(l.unit_price) })), invoice.invoice_type, reagp, vatRate),
     enabled: valid,
   })
   const mutation = useApiMutation(() => rectifyInvoice(invoice.id, {
     reason: reason.trim(), lines: lines.map((l) => ({ ...l, ...price(l.unit_price) })),
+    ...(vatChanged ? { vat_rate: vatRate } : {}),
     ...(withFiscal && (fiscalChanged || updateClient) ? {
       customer_name: customer.name?.trim() || null, customer_tax_id: customer.tax_id?.trim() || null,
       customer_address: customer.address?.trim() || null, update_client: updateClient,
@@ -176,7 +194,7 @@ export function RectifyDialog({ invoice, fiscal, onClose, onDone }: {
         <p className="text-sm">
           {byDifferences
             ? 'Rectificación por diferencias: corrige las cantidades o los precios y se emite un documento solo con la diferencia (positiva o negativa). El original sigue vigente y el total se cobra en él.'
-            : 'Rectificación por sustitución (cambian los datos fiscales): se emite un documento completo con las líneas correctas. El original se conserva como «Rectificada» y deja de contar; lo cobrado pasa al nuevo.'}
+            : 'Rectificación por sustitución (cambian los datos fiscales o el IVA): se emite un documento completo con las líneas correctas. El original se conserva como «Rectificada» y deja de contar; lo cobrado pasa al nuevo.'}
         </p>
         {lines.map((line, index) => (
           <div key={index} className="grid grid-cols-[1fr_auto] gap-2 rounded-lg border border-border p-3">
@@ -193,6 +211,9 @@ export function RectifyDialog({ invoice, fiscal, onClose, onDone }: {
             </div>
           </div>
         ))}
+        {Number(currentVat) > 0 && (
+          <Field label="IVA"><VatSelect value={vatRate} current={currentVat} onChange={setVatRate} /></Field>
+        )}
         <Totals totals={valid ? preview.data : undefined} before={current} />
         {byDifferences && valid && preview.data && (
           <p className="text-sm">

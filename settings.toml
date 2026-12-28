@@ -64,6 +64,9 @@ sequence_digits = 4
 number_format = "{prefix}-{year}-{sequence}"
 # Series whose sequence never restarts with the year (one counter for all years)
 continuous_types = []
+# Series whose orders are agreed without VAT: the document takes the order's price as its base price and
+# adds the VAT on top. In the others the agreed price is what the customer pays, everything included
+base_price_types = ["Trufa"]
 
 # Number prefix and title of each series (key = value of InvoiceType)
 [invoicing.series]
@@ -84,6 +87,10 @@ VDA = 0
 Agrario = 0.10
 Empresa = 0.10
 Trufa = 0.04
+
+# VAT rates an issued invoice can be corrected to (by rectification); only series with VAT
+[invoicing.vat_correction]
+rates = [0.04, 0.10, 0.21]
 
 [invoicing.titles]
 VDA = "Recibo Venta Directa"

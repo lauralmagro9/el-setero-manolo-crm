@@ -1,10 +1,11 @@
 import { ArrowLeft, Ban, Download, FilePen, FileSymlink, Wallet } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import EmailStatusSelect from '@/components/EmailStatusSelect'
 import { FiscalChangedBadge, STATUS_TONE } from '@/components/InvoiceBadges'
-import { ConvertDialog, PaymentsDialog, RectifyDialog, Totals, VoidDialog } from '@/components/InvoiceDialogs'
+import { ConvertDialog, PaymentsDialog, RectifyDialog, Totals, VatSelect, VoidDialog } from '@/components/InvoiceDialogs'
 import PaymentCard from '@/components/PaymentCard'
-import { Badge, Button, Card, EmptyState, ErrorMessage, Spinner } from '@/components/ui'
+import { Badge, Button, Card, EmptyState, ErrorMessage, Field, Spinner } from '@/components/ui'
 import { downloadInvoicePdf, downloadTraceabilityPdf, useInvoice } from '@/lib/hooks'
 import {
   INVOICE_STATUS_LABELS, type DocumentKind, type FiscalData, type HistoryLink, type Invoice, type InvoiceHistoryEntry,
@@ -12,8 +13,8 @@ import {
 } from '@/lib/types'
 import { formatDate, formatDateTime, formatMoney, fullName } from '@/lib/utils'
 
-/** Which dialog of the document is open; `rectify` may come pre-filled with the company's current data. */
-type Dialog = null | 'convert' | 'void' | 'payments' | { rectify: FiscalData | undefined }
+/** Which dialog of the document is open; `rectify` may come pre-filled with the company's current data or another VAT rate. */
+type Dialog = null | 'convert' | 'void' | 'payments' | { rectify: FiscalData | undefined; vat?: string }
 
 /** What each document is, in plain words. */
 const KIND_LABELS: Record<DocumentKind, string> = {
@@ -132,6 +133,7 @@ export default function InvoiceDetailPage() {
   const chainEnd = invoice.chain_end
   const outstanding = Number(invoice.outstanding_amount)
   const reagp = Number(invoice.compensation_rate ?? 0) > 0
+  const vat = Number(invoice.totals?.vat_rate ?? 0)
   const close = () => setDialog(null)
   const open = (doc: Invoice) => navigate(`/crm/facturas/${doc.id}`)
   const printed: FiscalData = { name: invoice.customer_name, tax_id: invoice.customer_tax_id, address: invoice.customer_address }
@@ -242,19 +244,37 @@ export default function InvoiceDetailPage() {
         {invoice.company_id && <FiscalBlock title="Datos fiscales del documento" data={printed} />}
       </Card>
 
+      {invoice.status !== 'borrador' && (
+        <Card className="mb-6 flex flex-wrap items-center gap-3 text-sm">
+          <h2 className="mr-2 text-lg font-semibold">Envío</h2>
+          <EmailStatusSelect invoice={invoice} />
+        </Card>
+      )}
+
       {issued && !byDifferences && <PaymentCard invoice={invoice} />}
+
+      {vat > 0 && issued && !chainEnd && (
+        <Card className="mb-6 flex flex-wrap items-end gap-3 text-sm">
+          <Field label="IVA aplicado" className="w-52">
+            {/* Never changed in place: another rate opens the rectification that applies it */}
+            <VatSelect value={String(vat)} current={String(vat)} onChange={(rate) => setDialog({ rectify: undefined, vat: rate })} />
+          </Field>
+          <p className="pb-3 text-muted">Ya está emitida: si eliges otro IVA se prepara una factura rectificativa que la sustituye.</p>
+        </Card>
+      )}
 
       <section className="mb-6">
         <h2 className="mb-3 text-lg font-semibold">Líneas</h2>
         <div className="overflow-x-auto rounded-xl border border-border bg-card">
           <table className="w-full text-left text-sm">
             <thead className="bg-primary-soft text-muted">
-              <tr><th className="p-3">Producto</th><th className="p-3">Descripción</th><th className="p-3 text-right">Cantidad</th><th className="p-3 text-right">Precio base</th><th className="p-3 text-right">Importe</th></tr>
+              <tr><th className="p-3">Producto</th><th className="p-3">Especie</th><th className="p-3">Descripción</th><th className="p-3 text-right">Cantidad</th><th className="p-3 text-right">Precio base</th><th className="p-3 text-right">Importe</th></tr>
             </thead>
             <tbody>
               {invoice.items.map((line, i) => (
                 <tr key={line.id} className="border-t border-border">
                   <td className="p-3">{line.product_name}</td>
+                  <td className="p-3 italic">{line.species}</td>
                   <td className="p-3">{line.description}</td>
                   <td className="p-3 text-right">{Number(line.quantity).toLocaleString('es-ES')} {line.unit}</td>
                   <td className="p-3 text-right">{formatMoney(line.unit_price)}/{line.unit}</td>
@@ -299,7 +319,7 @@ export default function InvoiceDetailPage() {
       {dialog === 'void' && <VoidDialog invoice={invoice} onClose={close} />}
       {dialog === 'convert' && <ConvertDialog invoice={invoice} onClose={close} onDone={open} />}
       {dialog !== null && typeof dialog === 'object' && (
-        <RectifyDialog invoice={invoice} fiscal={dialog.rectify} onClose={close} onDone={open} />
+        <RectifyDialog invoice={invoice} fiscal={dialog.rectify} vat={dialog.vat} onClose={close} onDone={open} />
       )}
     </>
   )

@@ -418,10 +418,18 @@ class Product(Base):
     aliases: Mapped[list[str]] = mapped_column(JSON, default=list, server_default=text("'[]'"))
 
     __table_args__ = (
-        Index("uq_product_name", "name", unique=True, postgresql_where=text("deleted_at IS NULL")),
+        # The same name can be repeated with another species or description (md5: descriptions have no limit)
+        Index("uq_product_name_species_description", "name", text("coalesce(species, '')"),
+              text("md5(coalesce(description, ''))"), unique=True, postgresql_where=text("deleted_at IS NULL")),
         CheckConstraint("target_net_margin >= 0 AND target_net_margin < 1", name="ck_margin_range"),
         CheckConstraint("tax_rate >= 0 AND tax_rate < 1", name="ck_tax_range"),
     )
+
+    @property
+    def label(self) -> str:
+        """Name, species and description: what tells it apart from other products with the same name."""
+        return " · ".join(part for part in (self.name, self.species, self.description) if part)
+
     def __str__(self) -> str:
         """Readable name shown in the interface."""
         return self.name
@@ -552,7 +560,7 @@ class OrderItem(Base):
     quantity: Mapped[Decimal] = mapped_column(QTY)
     unit: Mapped[str] = mapped_column(String(20), default=settings.inventory.default_unit)
     notes: Mapped[str | None] = mapped_column(Text)
-    # Único precio que se guarda: el acordado con el cliente (IVA incluido). Vacío hasta acordarlo.
+    # Único precio que se guarda: el acordado con el cliente (IVA incluido, salvo en trufa: sin IVA). Vacío hasta acordarlo.
     agreed_unit_price_after_tax: Mapped[Decimal | None] = mapped_column(MONEY)
 
     order: Mapped[Order] = relationship(back_populates="items", lazy="joined")

@@ -121,13 +121,21 @@ def find_customers(session: Session, name: str) -> dict:
 
 
 def find_products(session: Session, name: str) -> dict:
-    """Fuzzy search of `name` over the active products (name, species and aliases)."""
-    scored = []
+    """Fuzzy search of `name` over the active products (name, species and aliases).
+
+    Of the products that share their name, those whose species or description was said leave out the rest.
+    """
+    scored, said, named = [], set(normalize_text(name).split()), set()
     for product in session.scalars(select(m.Product).where(m.Product.is_active)):
         names = [product.name, product.species, *(product.aliases or [])]
+        # "trufa melanosporum" tells apart two products called "Trufa"
+        names += [f"{product.name} {extra}" for extra in (product.species, product.description) if extra]
+        if said <= set(normalize_text(product.label).split()):
+            named.add(str(product.id))
         scored.append({
-            "product_id": str(product.id), "name": product.name, "unit": product.base_unit,
+            "product_id": str(product.id), "name": product.name, "label": product.label, "unit": product.base_unit,
             "score": round(max(match_score(name, n) for n in names), 2),
         })
-    candidates = rank_candidates(scored)
+    precise = {c["name"] for c in scored if c["product_id"] in named}
+    candidates = rank_candidates([c for c in scored if c["product_id"] in named or c["name"] not in precise])
     return {"candidates": candidates, "ambiguous": len(top_tier(candidates)) > 1}

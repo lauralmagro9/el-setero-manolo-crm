@@ -110,3 +110,12 @@ class TestKilos:
         issue_invoice(client, product, operation_date="2026-06-01", contact_id=str(contact.id))
         issue_invoice(client, product, operation_date="2026-06-01", lines=[kg_line(product, "3")])
         assert kilos(client, "by_customer") == [(None, "Marta Ruiz", 10, 0), (None, "Particulares", 3, 0)]
+
+    def test_4_same_name_products_are_told_apart(self, client, session):
+        """Two products called "Trufa" have a row each, with their species."""
+        bar = make_company(session, "Bar")
+        for species, quantity in (("Tuber melanosporum", "2"), ("Tuber aestivum", "1")):
+            product = make_product(session, "Trufa", species=species)
+            make_order(session, bar, product, quantity, requested_delivery_date=date(2026, 6, 1))
+        assert kilos(client, "by_product") == [
+            ("Trufa · Tuber melanosporum", None, 0, 2), ("Trufa · Tuber aestivum", None, 0, 1)]

@@ -384,6 +384,7 @@ export interface RectifyPayload {
   customer_name?: string | null // documents to a company: fiscal data of the rectifying one
   customer_tax_id?: string | null
   customer_address?: string | null
+  vat_rate?: string | null // another VAT rate: rectifies by substitution
   update_client?: boolean // also save that data in the company record
 }
 
@@ -391,6 +392,8 @@ export interface InvoiceConfig {
   enabled_types: InvoiceType[]
   vat_rate: string
   vat_rates: Partial<Record<InvoiceType, string>>
+  base_price_types: InvoiceType[] // series whose orders are agreed without VAT
+  vat_options: string[] // rates an issued invoice can be corrected to
   compensation_rate: string // REAGP receipts (VDA to a company)
   withholding_rate: string
   weight_unit: string // unit every line of a REAGP receipt must use
@@ -443,6 +446,7 @@ export interface DeliveryNote {
   invoice_type: InvoiceType
   company_id: string
   order_id: string | null // the order it delivers
+  order: { id: string; requested_at: string } | null
   delivery_date: string
   customer_name: string | null
   customer_tax_id: string | null
@@ -450,7 +454,7 @@ export interface DeliveryNote {
   notes: string | null
   created_by: string | null
   created_at: string
-  items: { id: string; product_id: string | null; product_name: string | null; description: string; unit: string; quantity: string; unit_price: string }[]
+  items: { id: string; product_id: string | null; product_name: string | null; species: string | null; description: string; unit: string; quantity: string; unit_price: string }[]
   total: string // without VAT
   invoice: InvoiceRef | null
 }
@@ -572,6 +576,8 @@ export interface OrderItem {
   id: string
   product_id: string
   product_name: string
+  product_species: string | null
+  product_description: string | null
   quantity: string
   unit: string
   notes: string | null

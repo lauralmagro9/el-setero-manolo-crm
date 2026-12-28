@@ -71,7 +71,7 @@ export default function ProductForm({ product, onDone }: { product?: Product; on
         <Field label="Margen neto objetivo (%) *" error={errors.margin_percent?.message}><Input inputMode="decimal" placeholder="30" {...register('margin_percent')} /></Field>
       </div>
       <Field label="Otros nombres (separados por comas)"><Input placeholder="chantarelas, girolles" {...register('aliases')} /></Field>
-      <Field label="Descripción"><Textarea {...register('description')} /></Field>
+      <Field label="Descripción (sale en facturas y hojas de entrega)"><Textarea {...register('description')} /></Field>
       <label className="flex items-center gap-2 text-sm font-medium">
         <input type="checkbox" className="size-5 accent-primary" {...register('is_active')} /> Activo (aparece al facturar)
       </label>

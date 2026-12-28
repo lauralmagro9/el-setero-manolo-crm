@@ -3,7 +3,8 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { saveOrder, useApiMutation } from '@/lib/hooks'
 import { ORDER_STATUSES, type Order, type OrderStatus } from '@/lib/types'
-import { formatDate, formatDateTime, fullName } from '@/lib/utils'
+import { formatDate, formatDateTime, fullName, productLabel } from '@/lib/utils'
+import DeleteButton from './DeleteButton'
 import { ORDER_TONE } from './orderTone'
 import OrderLinkForm from './OrderLinkForm'
 import { Badge, Button, Card, ErrorMessage, Modal, StatusSelect } from './ui'
@@ -44,7 +45,7 @@ export default function OrderCard({ order, showCompany = true, asRow = false }: 
     <ul className="text-sm">
       {order.items.map((i) => (
         <li key={i.id}>
-          {Number(i.quantity)} {i.unit} · {i.product_name} ·{' '}
+          {Number(i.quantity)} {i.unit} · {productLabel({ name: i.product_name, species: i.product_species, description: i.product_description })} ·{' '}
           {i.agreed_unit_price_after_tax
             ? <b>{eur(i.agreed_unit_price_after_tax)}/{i.unit}</b>
             : <span className="text-muted">sin precio acordado</span>}
@@ -86,6 +87,10 @@ export default function OrderCard({ order, showCompany = true, asRow = false }: 
     </Link>
   )
   const editButton = <Button variant="outline" className="min-h-9" onClick={() => setEditing(true)}><Pencil className="size-4" /> Editar</Button>
+  const deleteButton = (
+    <DeleteButton iconOnly path={`/orders/${order.id}`} label="Borrar pedido"
+      confirmText={`¿Borrar el pedido de ${order.company?.name ?? (order.contact ? fullName(order.contact.first_name, order.contact.last_name) : 'un particular')} del ${formatDateTime(order.requested_at)}? También se borrarán sus tareas y avisos.`} />
+  )
   const dialog = editing && (
     <Modal title="Editar pedido" onClose={() => setEditing(false)}>
       <OrderLinkForm
@@ -109,7 +114,7 @@ export default function OrderCard({ order, showCompany = true, asRow = false }: 
         <td className="p-3">{formatDateTime(order.requested_at)}</td>
         <td className="p-3">{order.requested_delivery_date ? formatDate(order.requested_delivery_date) : <span className="text-muted">Sin fecha</span>}</td>
         <td className="p-3">{invoices}</td>
-        <td className="p-3"><div className="flex justify-end gap-2">{invoiceButton}{editButton}</div>{dialog}</td>
+        <td className="p-3"><div className="flex min-w-72 flex-wrap justify-end gap-2">{invoiceButton}{editButton}{deleteButton}</div>{dialog}</td>
       </tr>
     )
   }
@@ -132,7 +137,7 @@ export default function OrderCard({ order, showCompany = true, asRow = false }: 
       {order.notes && <p className="text-sm">{order.notes}</p>}
       <div className="flex items-center justify-between">
         {voiceNote || <span />}
-        <div className="flex gap-2">{invoiceButton}{editButton}</div>
+        <div className="flex flex-wrap justify-end gap-2">{invoiceButton}{editButton}{deleteButton}</div>
       </div>
       {dialog}
     </Card>
