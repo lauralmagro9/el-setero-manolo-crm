@@ -52,7 +52,7 @@ class TestCreateDeliveryNote:
         note = deliver(client, company, product, delivery_date="2026-12-03")
         response = client.get(f"/api/delivery-notes/{note['id']}/pdf")
         assert response.status_code == 200 and response.content.startswith(b"%PDF")
-        assert 'filename="Hoja-entrega-2026-12-03-Juan-Aut-nomo.pdf"' in response.headers["content-disposition"]
+        assert 'filename="Hoja-entrega-2026-12-03-Juan-Autonomo.pdf"' in response.headers["content-disposition"]
 
 
 class TestInvoiceDeliveryNotes:

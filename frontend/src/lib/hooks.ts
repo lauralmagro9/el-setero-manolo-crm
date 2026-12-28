@@ -291,8 +291,11 @@ export const linkDeliveryNoteOrder = (id: string, orderId: string) =>
 
 export const deleteDeliveryNote = (id: string) => api<void>(`/delivery-notes/${id}`, { method: 'DELETE' })
 
-export const downloadDeliveryNotePdf = (note: DeliveryNote) =>
-  downloadFile(`/delivery-notes/${note.id}/pdf`, `Hoja-entrega-${note.delivery_date}.pdf`)
+/** Its file is named after the date and the customer (without the characters a file name cannot have). */
+export const downloadDeliveryNotePdf = (note: DeliveryNote) => {
+  const customer = (note.customer_name ?? '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '')
+  return downloadFile(`/delivery-notes/${note.id}/pdf`, `${['Hoja-entrega', note.delivery_date, customer].filter(Boolean).join('-')}.pdf`)
+}
 
 /** City, province and country found in an address (all null when it cannot be resolved). */
 export const parseAddress = (q: string) =>

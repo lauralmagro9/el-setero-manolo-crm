@@ -1,6 +1,8 @@
 """PDFs of an invoice, of its traceability document and of a delivery note, laid out like the El Setero template."""
 
 import io
+import re
+import unicodedata
 from datetime import date
 from decimal import Decimal
 from xml.sax.saxutils import escape
@@ -369,5 +371,7 @@ def render_delivery_note_pdf(note: m.DeliveryNote) -> bytes:
 
 def delivery_note_filename(note: m.DeliveryNote) -> str:
     """File name of the PDF of a delivery note (they have no number: date and customer tell them apart)."""
-    customer = "".join(c if c.isascii() and c.isalnum() else "-" for c in (note.customer_name or ""))[:40].strip("-")
-    return f"Hoja-entrega-{note.delivery_date.isoformat()}-{customer}.pdf"
+    # HTTP headers are safest in ASCII: accents are dropped ("Autónomo" -> "Autonomo")
+    plain = unicodedata.normalize("NFKD", note.customer_name or "").encode("ascii", "ignore").decode()
+    customer = re.sub(r"[^A-Za-z0-9]+", "-", plain).strip("-")
+    return "-".join(part for part in ("Hoja-entrega", note.delivery_date.isoformat(), customer) if part) + ".pdf"
