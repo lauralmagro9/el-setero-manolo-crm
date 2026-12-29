@@ -42,6 +42,14 @@ export function todayInput(): string {
   return nowLocalInput().slice(0, 10)
 }
 
+/** Tomorrow as YYYY-MM-DD, in local time. */
+export function tomorrowInput(): string {
+  const day = new Date()
+  day.setDate(day.getDate() + 1)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`
+}
+
 /** Sunday of the current week (weeks start on Monday) as YYYY-MM-DD, in local time. */
 export function endOfWeekInput(): string {
   const day = new Date()

@@ -1,13 +1,20 @@
-import { ArrowLeft, BarChart3, Bell, Building2, ClipboardList, ContactRound, FileText, Package, KanbanSquare, LayoutDashboard, LogOut, MessageSquare, Mic, Moon, Sun } from 'lucide-react'
+import {
+  ArrowLeft, BarChart3, Bell, Building2, ClipboardList, ContactRound, FileText, KanbanSquare, LayoutDashboard, LogOut, Menu,
+  MessageSquare, Mic, Moon, Package, Search, Sun, Truck, Wallet,
+} from 'lucide-react'
 import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/lib/auth'
 import { useUnreadAlertCount } from '@/lib/hooks'
 import { supabase } from '@/lib/supabase'
 import { cn } from '@/lib/utils'
+import GlobalSearch from './GlobalSearch'
+import { Modal } from './ui'
 
-const NAV: { to: string; label: string; icon: typeof FileText; end?: boolean }[] = [
-  { to: '/crm', label: 'Inicio', icon: LayoutDashboard, end: true },
+interface NavItem { to: string; label: string; icon: typeof FileText; end?: boolean }
+
+const NAV: NavItem[] = [
+  { to: '/crm', label: 'Hoy', icon: LayoutDashboard, end: true },
   { to: '/crm/empresas', label: 'Empresas', icon: Building2 },
   { to: '/crm/pipeline', label: 'Pipeline', icon: KanbanSquare },
   { to: '/crm/contactos', label: 'Contactos', icon: ContactRound },
@@ -17,6 +24,52 @@ const NAV: { to: string; label: string; icon: typeof FileText; end?: boolean }[]
   { to: '/crm/analisis', label: 'Análisis', icon: BarChart3 },
   { to: '/crm/productos', label: 'Productos', icon: Package },
 ]
+
+/** The bottom bar of the phone has room for these; the rest are under "Más". */
+const PHONE_MAIN = ['/crm', '/crm/pedidos', '/crm/empresas', '/crm/facturas']
+const PHONE_BAR = PHONE_MAIN.map((to) => NAV.find((n) => n.to === to)!)
+const PHONE_MORE: NavItem[] = [
+  ...NAV.filter((n) => !PHONE_MAIN.includes(n.to)),
+  { to: '/crm/cobros', label: 'Cobros', icon: Wallet },
+  { to: '/crm/facturas/hojas-entrega', label: 'Hojas de entrega', icon: Truck },
+  { to: '/crm/alertas', label: 'Alertas', icon: Bell },
+]
+
+const phoneTab = (active: boolean) =>
+  cn('flex min-w-0 flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-medium', active ? 'text-primary' : 'text-muted')
+
+/** Bottom bar of the phone: the four everyday screens and "Más" with the others. */
+function PhoneNav() {
+  const [open, setOpen] = useState(false)
+  const { pathname } = useLocation()
+  const inMore = PHONE_MORE.some((n) => pathname === n.to || pathname.startsWith(`${n.to}/`))
+  // "Facturas" also covers its documents, but not the delivery notes, which are under "Más"
+  const active = ({ to }: NavItem) => (to === '/crm' ? pathname === to : !inMore && (pathname === to || pathname.startsWith(`${to}/`)))
+  return (
+    <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-border bg-card pb-[env(safe-area-inset-bottom)] md:hidden">
+      {PHONE_BAR.map((item) => (
+        <Link key={item.to} to={item.to} aria-current={active(item) ? 'page' : undefined} className={phoneTab(active(item))}>
+          <item.icon className="size-5" /> {item.label}
+        </Link>
+      ))}
+      <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)} className={phoneTab(inMore)}>
+        <Menu className="size-5" /> Más
+      </button>
+      {open && (
+        <Modal title="Más" onClose={() => setOpen(false)}>
+          <div className="grid grid-cols-2 gap-2">
+            {PHONE_MORE.map(({ to, label, icon: Icon }) => (
+              <NavLink key={to} to={to} onClick={() => setOpen(false)} className={({ isActive }) =>
+                cn('flex min-h-14 items-center gap-3 rounded-lg border border-border px-3 text-sm font-medium', isActive ? 'bg-primary text-primary-foreground' : 'bg-card')}>
+                <Icon className="size-5 shrink-0" /> {label}
+              </NavLink>
+            ))}
+          </div>
+        </Modal>
+      )}
+    </nav>
+  )
+}
 
 function ThemeToggle() {
   const [dark, setDark] = useState(document.documentElement.classList.contains('dark'))
@@ -53,6 +106,7 @@ function AlertBell() {
 export default function Layout() {
   const { session } = useAuth()
   const navigate = useNavigate()
+  const [searching, setSearching] = useState(false)
   const recording = useLocation().pathname === '/crm/grabar'
 
   return (
@@ -68,12 +122,15 @@ export default function Layout() {
         >
           <Mic className="size-5" /> Grabar nota
         </button>
-        <nav className="flex flex-1 flex-col gap-1">
+        <button type="button" onClick={() => setSearching(true)} className="mb-4 flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 text-sm text-muted hover:bg-primary-soft">
+          <Search className="size-4" /> <span className="flex-1 text-left">Buscar</span> <kbd className="text-xs">Ctrl K</kbd>
+        </button>
+        <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
           {NAV.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to} to={to} end={end}
               className={({ isActive }) =>
-                cn('flex items-center gap-3 rounded-lg px-3 py-2.5 font-medium hover:bg-primary-soft',
+                cn('flex items-center gap-3 rounded-lg px-3 py-2 font-medium hover:bg-primary-soft',
                   isActive && 'bg-primary text-primary-foreground hover:bg-primary')}
             >
               <Icon className="size-5" /> {label}
@@ -99,6 +156,7 @@ export default function Layout() {
             <img src="/logo.png" alt="El Setero" className="h-10" />
           </div>
           <div className="flex">
+            <button type="button" onClick={() => setSearching(true)} aria-label="Buscar" className="rounded-lg p-2 hover:bg-primary-soft"><Search className="size-5" /></button>
             <AlertBell />
             <ThemeToggle />
             <button onClick={() => supabase.auth.signOut()} aria-label="Cerrar sesión" className="rounded-lg p-2 hover:bg-primary-soft">
@@ -121,17 +179,8 @@ export default function Layout() {
         </button>
       )}
 
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex overflow-x-auto border-t border-border bg-card pb-[env(safe-area-inset-bottom)] md:hidden">
-        {NAV.map(({ to, label, icon: Icon, end }) => (
-          <NavLink
-            key={to} to={to} end={end}
-            className={({ isActive }) =>
-              cn('flex min-w-[4.5rem] flex-1 shrink-0 flex-col items-center gap-0.5 py-2 text-[11px] font-medium', isActive ? 'text-primary' : 'text-muted')}
-          >
-            <Icon className="size-5" /> {label}
-          </NavLink>
-        ))}
-      </nav>
+      <PhoneNav />
+      <GlobalSearch open={searching} setOpen={setSearching} />
     </div>
   )
 }

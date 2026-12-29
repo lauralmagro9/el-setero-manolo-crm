@@ -68,13 +68,14 @@ export function useContacts(
 
 export interface InteractionFilters {
   company_id?: string; contact_id?: string; type?: string; processing_status?: string
-  unassigned?: boolean; search?: string; page?: number
+  unassigned?: boolean; search?: string; page?: number; page_size?: number
 }
 
-export function useInteractions(filters: InteractionFilters) {
+export function useInteractions(filters: InteractionFilters, enabled = true) {
   return useQuery({
     queryKey: ['interactions', filters],
     queryFn: () => api<Page<Interaction>>(`/interactions${qs({ ...filters })}`),
+    enabled,
     placeholderData: keepPreviousData,
   })
 }
@@ -191,10 +192,11 @@ export interface InvoiceFilters {
   page?: number; page_size?: number
 }
 
-export function useInvoices(filters: InvoiceFilters) {
+export function useInvoices(filters: InvoiceFilters, enabled = true) {
   return useQuery({
     queryKey: ['invoices', filters],
     queryFn: () => api<Page<Invoice>>(`/invoices${qs({ ...filters })}`),
+    enabled,
     placeholderData: keepPreviousData,
   })
 }

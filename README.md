@@ -62,9 +62,9 @@ Independent of the rest of the tests (a plain `pytest` skips it). It runs `alemb
 
 ## CRM screens
 
-Lists are tables on a computer and cards on a phone.
+Lists are tables on a computer and cards on a phone. The phone's bottom bar has the four everyday screens and **Más** with the rest. **Buscar** (Ctrl+K) searches companies, contacts, invoices and notes at once.
 
-- **Inicio** (`/crm`): sales overview (`GET /api/dashboard/sales`). Orders "Entregado" of the week (from Monday) and of the month, dated by their delivery date (the request date when they have none) and valued at their agreed prices; the amount still to collect from issued invoices; and the orders not yet delivered. Lines without price add nothing and are reported.
+- **Hoy** (`/crm`): what needs attention: deliveries late, for today and for tomorrow (**Entregado** marks them), overdue payments (**Cobrar**), questions of the notes agent, orders to complete and tasks. Below, the sales overview (`GET /api/dashboard/sales`). Orders "Entregado" of the week (from Monday) and of the month, dated by their delivery date (the request date when they have none) and valued at their agreed prices; the amount still to collect from issued invoices; and the orders not yet delivered. Lines without price add nothing and are reported.
 - **Empresas**: shows each company's primary contact. A company's page gathers its orders (**Nuevo pedido** starts one for it), its documents and what it owes (**Nueva factura**, **Cobrar**). Receipts to an individual count for the company of their order or contact (`GET /api/invoices?company_id=…`, `GET /api/invoices/receivables?company_id=…`).
 - **Contactos**: three sections (companies, private customers, suppliers). Customer and supplier status are edited on the contact. With a company, they are shared by the company and all its contacts (changing the company, e.g. in Pipeline, updates them too). A contact's page lists their orders and interactions.
 - **Notas** (interactions): an interaction belongs to a company, a contact or both; it counts as unassigned only when it has neither. A voice note can be recorded for a private contact. **Editar** changes any interaction, the transcript of a voice note included; the notes agent does not read again one it has already processed. Tasks are edited too (title, details and date: `PATCH /api/tasks/{id}`).

@@ -1,15 +1,22 @@
-import { FilePen, TriangleAlert, X } from 'lucide-react'
+import { FilePen, FileText, Plus, TriangleAlert, X } from 'lucide-react'
+import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import NewOrderForm from '@/components/NewOrderForm'
+import OrderDrafts from '@/components/OrderDrafts'
 import Pendings from '@/components/Pendings'
-import { Button, Card, ErrorMessage, PageHeader, Spinner } from '@/components/ui'
+import Today, { AgentDoubts } from '@/components/Today'
+import { Button, Card, ErrorMessage, Modal, PageHeader, Spinner } from '@/components/ui'
 import { dismissFiscalAlert, useApiMutation, useDashboard, useFiscalAlerts, useSalesSummary } from '@/lib/hooks'
 import type { Dashboard, FiscalChangeAlert, FiscalData, SalesPeriod } from '@/lib/types'
-import { formatDate } from '@/lib/utils'
+import { formatDate, todayInput } from '@/lib/utils'
 
 const eur = (v: string) => new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(Number(v))
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 /** "lun, 16 nov" from an ISO date. */
 const shortDate = (iso: string) => new Intl.DateTimeFormat('es-ES', { weekday: 'short', day: 'numeric', month: 'short' })
+  .format(new Date(`${iso}T00:00:00`))
+/** "lunes, 16 de noviembre" from an ISO date. */
+const longDate = (iso: string) => new Intl.DateTimeFormat('es-ES', { weekday: 'long', day: 'numeric', month: 'long' })
   .format(new Date(`${iso}T00:00:00`))
 const missingNote = (n: number) => (n ? `${count(n, 'pedido', 'pedidos')} sin precio completo` : undefined)
 const undocumentedNote = (n: number) => (n ? `${count(n, 'pedido entregado', 'pedidos entregados')} sin documento` : undefined)
@@ -59,7 +66,6 @@ function CustomersByStatus({ data }: { data: Dashboard }) {
   )
 }
 
-/** Home of the CRM: how sales are going. */
 /** The fiscal data that changed, old → new. */
 function changes(alert: FiscalChangeAlert) {
   const fields: [keyof FiscalData, string][] = [['name', 'Nombre fiscal'], ['tax_id', 'NIF/CIF'], ['address', 'Dirección fiscal']]
@@ -108,31 +114,52 @@ function FiscalAlerts() {
   )
 }
 
-export default function DashboardPage() {
+/** How sales are going: figures of the week and the month, and what is still to collect and to deliver. */
+function Sums() {
   const { data, isLoading, error } = useSalesSummary()
-  const overview = useDashboard()
   if (isLoading) return <Spinner />
   if (error || !data) return <ErrorMessage error={error} />
+  return (
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <Sales title="Esta semana" period={data.week} />
+      <Sales title="Este mes" period={data.month} />
+      <Figure
+        title="Pendiente de cobro" to="/crm/cobros" value={eur(data.outstanding_total)}
+        detail={data.outstanding_invoices ? count(data.outstanding_invoices, 'factura', 'facturas') : 'Nada pendiente'}
+      />
+      <Figure
+        title="Pedidos por entregar" to="/crm/pedidos" value={String(data.undelivered_orders)}
+        detail={data.undelivered_orders ? `Por valor de ${eur(data.undelivered_total)}` : 'Nada pendiente'}
+        note={missingNote(data.undelivered_missing_price)}
+      />
+    </div>
+  )
+}
+
+/** Home of the CRM: what needs attention today and, below, how sales are going. */
+export default function DashboardPage() {
+  const overview = useDashboard()
+  const sales = useSalesSummary()
+  const [ordering, setOrdering] = useState(false)
 
   return (
     <>
-      <PageHeader title="Inicio" />
-      <FiscalAlerts />
+      <PageHeader title="Hoy" actions={
+        <>
+          <Button onClick={() => setOrdering(true)}><Plus className="size-4" /> Nuevo pedido</Button>
+          <Link to="/crm/facturas/nueva"><Button variant="outline"><FileText className="size-4" /> Nueva factura</Button></Link>
+        </>
+      } />
+      <p className="-mt-3 mb-4 text-sm text-muted first-letter:uppercase">{longDate(todayInput())}</p>
+      <Today openOrders={sales.data?.undelivered_orders} />
+      <AgentDoubts />
+      <OrderDrafts />
       <Pendings />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Sales title="Esta semana" period={data.week} />
-        <Sales title="Este mes" period={data.month} />
-        <Figure
-          title="Pendiente de cobro" to="/crm/cobros" value={eur(data.outstanding_total)}
-          detail={data.outstanding_invoices ? count(data.outstanding_invoices, 'factura', 'facturas') : 'Nada pendiente'}
-        />
-        <Figure
-          title="Pedidos por entregar" to="/crm/pedidos" value={String(data.undelivered_orders)}
-          detail={data.undelivered_orders ? `Por valor de ${eur(data.undelivered_total)}` : 'Nada pendiente'}
-          note={missingNote(data.undelivered_missing_price)}
-        />
-      </div>
+      <FiscalAlerts />
+      <h2 className="mt-6 mb-3 text-lg font-semibold">Cómo va el negocio</h2>
+      <Sums />
       {overview.data && <div className="mt-3"><CustomersByStatus data={overview.data} /></div>}
+      {ordering && <Modal title="Nuevo pedido" onClose={() => setOrdering(false)}><NewOrderForm onDone={() => setOrdering(false)} /></Modal>}
     </>
   )
 }

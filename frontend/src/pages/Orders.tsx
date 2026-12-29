@@ -1,18 +1,19 @@
-import { Pencil, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import NewOrderForm from '@/components/NewOrderForm'
 import OrderCard from '@/components/OrderCard'
-import OrderDraftForm from '@/components/OrderDraftForm'
+import OrderDrafts from '@/components/OrderDrafts'
 import OrderFilters from '@/components/OrderFilters'
-import { Badge, Button, Card, EmptyState, ErrorMessage, Modal, PageHeader, Spinner } from '@/components/ui'
-import { useOrderDrafts, useOrders, type OrderFilters as Filters } from '@/lib/hooks'
+import { Button, EmptyState, ErrorMessage, Modal, PageHeader, Spinner } from '@/components/ui'
+import { useOrders, type OrderFilters as Filters } from '@/lib/hooks'
 
 /** Customer orders (the ones the order agent creates from voice notes, and the ones edited by hand). */
 export default function OrdersPage() {
-  const [filters, setFilters] = useState<Filters>({ page: 1 })
-  const [completing, setCompleting] = useState<string | null>(null)
+  // The home screen links here with the filters of what it shows
+  const start = (useLocation().state as { filters?: Filters } | null)?.filters
+  const [filters, setFilters] = useState<Filters>({ ...start, page: 1 })
   const [creating, setCreating] = useState(false)
-  const drafts = useOrderDrafts()
   const { data, isLoading, error } = useOrders(filters)
   const page = filters.page ?? 1
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1
@@ -20,25 +21,7 @@ export default function OrdersPage() {
   return (
     <>
       <PageHeader title="Pedidos" actions={<Button onClick={() => setCreating(true)}><Plus className="size-4" /> Nuevo pedido</Button>} />
-      {!!drafts.data?.length && (
-        <section className="mb-6">
-          <h2 className="mb-2 font-semibold">Pedidos por completar</h2>
-          <div className="flex flex-col gap-3">
-            {drafts.data.map((d) => (
-              <Card key={d.id} className="flex flex-col gap-2 border-accent">
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="font-semibold">{d.company?.name ?? (d.contact ? `${d.contact.first_name} ${d.contact.last_name ?? ''} (particular)` : 'Cliente sin identificar')}</span>
-                  <Badge tone="yellow">Incompleto</Badge>
-                </div>
-                <p className="text-sm text-muted">Falta: {d.missing.join(', ')}</p>
-                <div className="flex justify-end">
-                  <Button className="min-h-9" onClick={() => setCompleting(d.id)}><Pencil className="size-4" /> Completar</Button>
-                </div>
-              </Card>
-            ))}
-          </div>
-        </section>
-      )}
+      <OrderDrafts />
       <OrderFilters value={filters} onChange={setFilters} />
       <ErrorMessage error={error} />
       {isLoading ? <Spinner /> : data?.items.length === 0 ? <EmptyState>No hay pedidos.</EmptyState> : (
@@ -72,11 +55,6 @@ export default function OrdersPage() {
       {creating && (
         <Modal title="Nuevo pedido" onClose={() => setCreating(false)}>
           <NewOrderForm onDone={() => setCreating(false)} />
-        </Modal>
-      )}
-      {completing && (
-        <Modal title="Completar pedido" onClose={() => setCompleting(null)}>
-          <OrderDraftForm draftId={completing} onDone={() => setCompleting(null)} />
         </Modal>
       )}
     </>
