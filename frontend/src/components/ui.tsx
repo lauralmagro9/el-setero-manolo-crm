@@ -1,10 +1,11 @@
 import { Loader2, X } from 'lucide-react'
 import {
-  forwardRef, useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode,
+  forwardRef, useCallback, useEffect, useId, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode,
   type SelectHTMLAttributes, type TextareaHTMLAttributes,
 } from 'react'
 import { createPortal } from 'react-dom'
 import { cn } from '@/lib/utils'
+import { UnsavedContext } from './modalGuard'
 
 const field =
   'w-full rounded-lg border border-border bg-card px-3 py-2.5 text-base text-foreground placeholder:text-muted ' +
@@ -142,30 +143,58 @@ export function PageHeader({ title, actions }: { title: string; actions?: ReactN
   )
 }
 
+/** Open dialogs, the one on top last: Escape only closes that one. */
+const openModals: string[] = []
+
 /**
  * Dialog: a bottom sheet on phones, a centred panel on larger screens.
  * It is rendered in `document.body` and keeps its submit events to itself, so a form inside it can be
  * opened from another form without nesting them (a nested form reloads the page when sent).
+ * Closing it by hand asks first when something was changed and not saved; a dialog that stays open after
+ * saving passes a `savedKey` that changes with each save.
  */
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, savedKey, children }: {
+  title: string; onClose: () => void; savedKey?: string | number; children: ReactNode
+}) {
+  const unsaved = useRef(false)
+  const pressedOutside = useRef(false)
+  const markUnsaved = useCallback(() => { unsaved.current = true }, [])
+  useEffect(() => { unsaved.current = false }, [savedKey])
+
+  const close = useCallback(() => {
+    if (!unsaved.current || confirm('Hay cambios sin guardar. ¿Cerrar y perderlos?')) onClose()
+  }, [onClose])
+
+  const id = useId()
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    openModals.push(id)
+    return () => { openModals.splice(openModals.indexOf(id), 1) }
+  }, [id])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && openModals.at(-1) === id && close()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [close, id])
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center" onClick={onClose}
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center"
+      // Only a press that starts and ends outside: selecting text and letting go outside does not close it
+      onMouseDown={(e) => { pressedOutside.current = e.target === e.currentTarget }}
+      onClick={(e) => { if (pressedOutside.current && e.target === e.currentTarget) close() }}
+      onChange={(e) => { e.stopPropagation(); markUnsaved() }}
       onSubmit={(e) => e.stopPropagation()}>
       <div
         role="dialog" aria-modal="true" aria-label={title}
         className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-background p-5 sm:max-w-xl sm:rounded-2xl"
-        onClick={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation()
+          if ((e.target as Element).closest('[aria-pressed]')) markUnsaved() // options chosen with buttons
+        }}
       >
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-xl font-bold">{title}</h2>
-          <button type="button" onClick={onClose} aria-label="Cerrar" className="rounded-lg p-2 hover:bg-primary-soft"><X className="size-5" /></button>
+          <button type="button" onClick={close} aria-label="Cerrar" className="rounded-lg p-2 hover:bg-primary-soft"><X className="size-5" /></button>
         </div>
-        {children}
+        <UnsavedContext value={markUnsaved}>{children}</UnsavedContext>
       </div>
     </div>,
     document.body,

@@ -6,10 +6,8 @@ import {
   applyProposal, completeTask, createTask, discardProposal, dismissTask, updateTask, useApiMutation, useProposals, useTasks,
 } from '@/lib/hooks'
 import type { AgentProposal, Order, Task } from '@/lib/types'
-import { endOfWeekInput, formatDate, fullName } from '@/lib/utils'
+import { endOfWeekInput, formatDate, fullName, todayInput } from '@/lib/utils'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Field, Input, Modal, Textarea } from './ui'
-
-const today = () => new Date().toISOString().slice(0, 10)
 
 /** Who or what a task is about, as a link. */
 function Subject({ task }: { task: Task }) {
@@ -44,7 +42,7 @@ function TaskRow({ task, showSubject }: { task: Task; showSubject: boolean }) {
   const ignore = useApiMutation(() => dismissTask(task.id))
   const [opening, setOpening] = useState(false)
   const [editing, setEditing] = useState(false)
-  const overdue = task.due_date !== null && task.due_date < today()
+  const overdue = task.due_date !== null && task.due_date < todayInput()
 
   /** Open the new invoice form with the task's order already filled in. */
   async function openInvoice() {

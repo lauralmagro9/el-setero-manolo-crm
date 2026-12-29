@@ -1,9 +1,10 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
-import { saveInteraction, useApiMutation, useCompanies, useContacts } from '@/lib/hooks'
+import { saveInteraction, useApiMutation } from '@/lib/hooks'
 import { DIRECTIONS, INTERACTION_TYPES, type Interaction } from '@/lib/types'
-import { blankToNull, fullName, nowLocalInput } from '@/lib/utils'
+import { blankToNull, nowLocalInput } from '@/lib/utils'
+import { CompanySelect, ContactSelect } from './CustomerSelect'
 import { Button, ErrorMessage, Field, Select, Textarea, Input } from './ui'
 
 const schema = z.object({
@@ -33,7 +34,6 @@ const transcribedSchema = schema.refine((v) => v.transcript, { path: ['transcrip
 export default function InteractionForm({ item, companyId, contactId, onDone }: {
   item?: Interaction; companyId?: string; contactId?: string; onDone: () => void
 }) {
-  const companies = useCompanies({ page_size: 100 })
   const mutation = useApiMutation((data: Record<string, unknown>) => saveInteraction(item?.id, data))
   const transcribed = !!item?.transcript
   const { register, handleSubmit, control, setValue, formState: { errors } } = useForm<Values>({
@@ -44,14 +44,7 @@ export default function InteractionForm({ item, companyId, contactId, onDone }: 
       summary: item?.summary ?? '', notes: item?.notes ?? '', transcript: item?.transcript ?? '', is_incident: item?.is_incident ?? false,
     },
   })
-  const selected = useWatch({ control, name: 'company_id' })
-  const contacts = useContacts({ company_id: selected || undefined })
-  // The customer of the edited interaction is always an option, also while the lists load or if they do not reach it
-  const listed = companies.data?.items ?? []
-  const companyOptions = item?.company && !listed.some((c) => c.id === item.company_id) ? [item.company, ...listed] : listed
-  const people = contacts.data?.items ?? []
-  const contact = item?.contact && (!selected || selected === item.company_id) ? item.contact : null
-  const missingContact = contact && !people.some((c) => c.id === contact.id) ? contact : null
+  const [company, contact] = useWatch({ control, name: ['company_id', 'contact_id'] })
 
   /** Send the form: the transcript and the incident mark only exist when editing. */
   function submit({ transcript, is_incident, ...values }: Values) {
@@ -63,24 +56,13 @@ export default function InteractionForm({ item, companyId, contactId, onDone }: 
     <form onSubmit={handleSubmit(submit)} className="flex flex-col gap-4">
       {/* From a contact page the company is the contact's one, filled in by the server */}
       {!contactId && (
-        <Field label="Empresa" error={errors.company_id?.message}>
-          <Select {...register('company_id', { onChange: () => setValue('contact_id', '') })} disabled={!!companyId}>
-            <option value="">Sin empresa (elige un contacto)</option>
-            {companyOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </Select>
-        </Field>
+        <CompanySelect label="Empresa" placeholder="Sin empresa (elige un contacto)" value={company} disabled={!!companyId}
+          error={errors.company_id?.message} onChange={(id) => { setValue('company_id', id); setValue('contact_id', '') }} />
       )}
       <div className="grid gap-4 sm:grid-cols-2">
         {!contactId && (
-          <Field label="Contacto">
-            <Select {...register('contact_id')}>
-              <option value="">—</option>
-              {missingContact && <option value={missingContact.id}>{fullName(missingContact.first_name, missingContact.last_name)}</option>}
-              {people.map((c) => (
-                <option key={c.id} value={c.id}>{fullName(c.first_name, c.last_name)}{!selected && c.company ? ` (${c.company.name})` : ''}</option>
-              ))}
-            </Select>
-          </Field>
+          <ContactSelect label="Contacto" placeholder="—" companyId={company || undefined} value={contact}
+            onChange={(id) => setValue('contact_id', id)} />
         )}
         <Field label="Fecha y hora *" error={errors.occurred_at?.message}><Input type="datetime-local" {...register('occurred_at')} /></Field>
         <Field label="Tipo"><Select {...register('type')}>{INTERACTION_TYPES.map((t) => <option key={t}>{t}</option>)}</Select></Field>

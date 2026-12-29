@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 from ... import enums as e
 from ... import models as m
 from ... import schemas as s
-from ...utils import paginate
+from ...utils import fold_column, fold_text, matches_search, paginate
 from . import deletion
 from .errors import ConflictError, InvalidReferenceError, NotFoundError
 
@@ -35,10 +35,8 @@ def list_companies(
     """Return (companies, total) matching the filters, ordered by name."""
     query = select(m.Company).order_by(func.lower(m.Company.name), m.Company.id)
     if search:
-        like = f"%{search.strip()}%"
-        query = query.where(or_(
-            m.Company.name.ilike(like), m.Company.city.ilike(like),
-            m.Company.tax_id.ilike(like), m.Company.phone.ilike(like),
+        query = query.where(matches_search(
+            search, m.Company.name, m.Company.city, m.Company.tax_id, m.Company.phone,
         ))
     if role:
         query = query.where(cast(m.Company.roles, JSONB).contains([role.value]))
@@ -47,7 +45,7 @@ def list_companies(
     if customer_status:
         query = query.where(m.Company.customer_status == customer_status)
     if city:
-        query = query.where(m.Company.city.ilike(city.strip()))
+        query = query.where(fold_column(m.Company.city) == fold_text(city.strip()))
     return paginate(session, query.options(selectinload(m.Company.contacts)), page, page_size)
 
 
@@ -230,10 +228,8 @@ def list_contacts(
     if section:
         query = query.where(_in_section(section))
     if search:
-        like = f"%{search.strip()}%"
-        query = query.where(or_(
-            m.Contact.first_name.ilike(like), m.Contact.last_name.ilike(like),
-            m.Contact.phone.ilike(like), m.Contact.email.ilike(like),
+        query = query.where(matches_search(
+            search, m.Contact.first_name, m.Contact.last_name, m.Contact.phone, m.Contact.email,
         ))
     return paginate(session, query, page, page_size)
 

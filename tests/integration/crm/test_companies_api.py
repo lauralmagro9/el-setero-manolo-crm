@@ -71,6 +71,16 @@ class TestCompanies:
         assert names(city="la línea") == ["Frutería La Huerta"]
         assert len(names()) == 3
 
+    def test_6b_search_ignores_accents_and_word_order(self, client, session):
+        """Accents, case and word order do not matter; the search wildcards are plain characters."""
+        make_company(session, "Bar Ángel", city="Málaga")
+        make_company(session, "Bar Sol", city="Cádiz")
+        names = lambda **p: [c["name"] for c in client.get("/api/companies", params=p).json()["items"]]
+        assert names(search="angel") == names(search="MALAGA bar") == names(search="málaga") == ["Bar Ángel"]
+        assert names(city="malaga") == ["Bar Ángel"]
+        assert names(search="%") == names(search="angel cadiz") == []
+        assert names(search="  ") == ["Bar Ángel", "Bar Sol"]
+
     def test_7_pagination(self, client, session):
         """page and page_size split the listing and report the total."""
         for i in range(5):
@@ -152,6 +162,14 @@ class TestContacts:
         assert [c["first_name"] for c in by_search["items"]] == ["Bruno"]
         nested = client.get(f"/api/companies/{b.id}/contacts").json()
         assert [c["first_name"] for c in nested] == ["Bruno"]
+
+    def test_3b_search_by_full_name(self, client, session):
+        """First and last name can be typed together, with or without accents."""
+        company = make_company(session)
+        make_contact(session, company, "Ana", last_name="García")
+        make_contact(session, company, "Ana", last_name="Ruiz")
+        found = client.get("/api/contacts", params={"search": "ana garcia"}).json()["items"]
+        assert [c["last_name"] for c in found] == ["García"]
 
     def test_4_delete_detaches_interactions(self, client, session):
         """Deleting a contact keeps its interactions, without contact."""

@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import {
-  completeOrderDraft, discardOrderDraft, saveOrderDraft, useApiMutation, useCompanies, useContacts, useOrderDraft,
+  completeOrderDraft, discardOrderDraft, saveOrderDraft, useApiMutation, useOrderDraft,
 } from '@/lib/hooks'
 import type { OrderDraft } from '@/lib/types'
 import { fullName } from '@/lib/utils'
+import { CompanySelect, ContactSelect } from './CustomerSelect'
 import ItemsEditor, { itemsAreComplete, type EditableItem } from './ItemsEditor'
-import { Button, ErrorMessage, Field, Input, Select, Spinner, Textarea } from './ui'
+import { Button, ErrorMessage, Field, Input, Spinner, Textarea } from './ui'
 
 function Form({ draft, onDone }: { draft: OrderDraft; onDone: () => void }) {
   const [company, setCompany] = useState(draft.company_id ?? '')
@@ -15,8 +16,6 @@ function Form({ draft, onDone }: { draft: OrderDraft; onDone: () => void }) {
   const [items, setItems] = useState<EditableItem[]>(
     draft.items.map((i) => ({ product_id: i.product_id ?? '', said: i.product_name, quantity: i.quantity ?? '', unit: i.unit ?? 'kg' })),
   )
-  const companies = useCompanies({ page_size: 100 })
-  const contacts = useContacts({ company_id: company || undefined })
   // A draft with a contact and no company is of a private customer
   const individual = !draft.company_id && !!draft.contact_id
 
@@ -44,18 +43,9 @@ function Form({ draft, onDone }: { draft: OrderDraft; onDone: () => void }) {
         <p className="text-sm">Particular: <b>{fullName(draft.contact.first_name, draft.contact.last_name)}</b></p>
       ) : (
         <>
-          <Field label="Empresa *">
-            <Select value={company} onChange={(e) => { setCompany(e.target.value); setContact('') }}>
-              <option value="">Elige una empresa…</option>
-              {companies.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </Select>
-          </Field>
-          <Field label="Contacto">
-            <Select value={contact} onChange={(e) => setContact(e.target.value)}>
-              <option value="">—</option>
-              {company && contacts.data?.items.map((c) => <option key={c.id} value={c.id}>{fullName(c.first_name, c.last_name)}</option>)}
-            </Select>
-          </Field>
+          <CompanySelect label="Empresa *" placeholder="Escribe para buscar…" value={company}
+            onChange={(id) => { setCompany(id); setContact('') }} />
+          <ContactSelect label="Contacto" placeholder="—" companyId={company || undefined} value={contact} disabled={!company} onChange={setContact} />
         </>
       )}
       <ItemsEditor items={items} onChange={setItems} />

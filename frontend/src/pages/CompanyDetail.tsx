@@ -7,10 +7,10 @@ import { CompanyTasks } from '@/components/Pendings'
 import DeleteButton from '@/components/DeleteButton'
 import ContactForm from '@/components/ContactForm'
 import InteractionForm from '@/components/InteractionForm'
-import InteractionItem from '@/components/InteractionItem'
+import InteractionHistory from '@/components/InteractionHistory'
 import OrderSection from '@/components/OrderSection'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Modal, Spinner } from '@/components/ui'
-import { confirmReviewed, deleteContact, useApiMutation, useCompany, useInteractions } from '@/lib/hooks'
+import { confirmReviewed, deleteContact, useApiMutation, useCompany } from '@/lib/hooks'
 import type { Contact } from '@/lib/types'
 import { formatDate, formatDateTime, fullName } from '@/lib/utils'
 
@@ -20,7 +20,6 @@ export default function CompanyDetailPage() {
   const { id } = useParams()
   const navigate = useNavigate()
   const { data: company, isLoading, error } = useCompany(id)
-  const interactions = useInteractions({ company_id: id })
   const [dialog, setDialog] = useState<Dialog>(null)
   const remove = useApiMutation(deleteContact)
   const review = useApiMutation(({ kind, id }: { kind: 'companies' | 'contacts'; id: string }) => confirmReviewed(kind, id))
@@ -141,11 +140,7 @@ export default function CompanyDetailPage() {
           <h2 className="text-lg font-semibold">Historial</h2>
           <Button variant="outline" onClick={() => setDialog('interaction')}><Plus className="size-4" /> Interacción</Button>
         </div>
-        {interactions.data?.items.length === 0 ? <EmptyState>Sin interacciones todavía.</EmptyState> : (
-          <div className="flex flex-col gap-3">
-            {interactions.data?.items.map((i) => <InteractionItem key={i.id} item={i} showCompany={false} />)}
-          </div>
-        )}
+        <InteractionHistory key={company.id} companyId={company.id} />
       </section>
 
       {dialog === 'company' && <Modal title="Editar empresa" onClose={close}><CompanyForm company={company} onDone={close} /></Modal>}

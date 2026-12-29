@@ -1,14 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, Mic, Pause, Play, RotateCcw, Square, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { CompanySelect, ContactSelect } from '@/components/CustomerSelect'
 import { Button, Card, ErrorMessage, Field, Input, PageHeader, Select } from '@/components/ui'
 import { ApiError } from '@/lib/api'
-import { useCompanies, useContacts } from '@/lib/hooks'
 import { addPending, listPending, removePending, type PendingRecording } from '@/lib/pendingRecordings'
 import { uploadVoiceNote } from '@/lib/recordings'
 import { INTERACTION_TYPES, type Interaction } from '@/lib/types'
 import { useRecorder } from '@/lib/useRecorder'
-import { formatClock, fullName, nowLocalInput } from '@/lib/utils'
+import { formatClock, nowLocalInput } from '@/lib/utils'
 
 /** Audio player for a Blob; the object URL is created once and released on unmount. */
 function BlobAudio({ blob }: { blob: Blob }) {
@@ -26,9 +26,6 @@ export default function RecordPage() {
   const [fields, setFields] = useState({ company_id: '', contact_id: '', type: 'Otro', occurred_at: nowLocalInput() })
   const { phase, seconds, blob, audioUrl, error, setError, start: startRecording, stop, togglePause, discard } =
     useRecorder({ onStart: () => setFields((f) => ({ ...f, occurred_at: nowLocalInput() })) })
-
-  const companies = useCompanies({ page_size: 100 })
-  const contacts = useContacts({ company_id: fields.company_id || undefined })
 
   const refreshPending = useCallback(() => listPending('interaction').then(setPending).catch(() => setPending([])), [])
   useEffect(() => { refreshPending() }, [refreshPending])
@@ -120,22 +117,10 @@ export default function RecordPage() {
             <div className="flex w-full flex-col gap-4">
               <audio controls src={audioUrl} className="w-full" />
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Empresa (opcional)">
-                  <Select value={fields.company_id} onChange={(e) => setFields({ ...fields, company_id: e.target.value, contact_id: '' })}>
-                    <option value="">Sin empresa</option>
-                    {companies.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                  </Select>
-                </Field>
-                <Field label="Contacto (opcional)">
-                  <Select value={fields.contact_id} onChange={(e) => setFields({ ...fields, contact_id: e.target.value })}>
-                    <option value="">—</option>
-                    {contacts.data?.items.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {fullName(c.first_name, c.last_name)}{fields.company_id ? '' : c.company ? ` (${c.company.name})` : ' (particular)'}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
+                <CompanySelect label="Empresa (opcional)" placeholder="Sin empresa" value={fields.company_id}
+                  onChange={(id) => setFields((f) => ({ ...f, company_id: id, contact_id: '' }))} />
+                <ContactSelect label="Contacto (opcional)" placeholder="—" companyId={fields.company_id || undefined} value={fields.contact_id}
+                  onChange={(id) => setFields((f) => ({ ...f, contact_id: id }))} />
                 <Field label="Tipo">
                   <Select value={fields.type} onChange={(e) => setFields({ ...fields, type: e.target.value })}>
                     {INTERACTION_TYPES.map((t) => <option key={t}>{t}</option>)}

@@ -30,10 +30,11 @@ export interface CompanyFilters {
   page?: number; page_size?: number
 }
 
-export function useCompanies(filters: CompanyFilters) {
+export function useCompanies(filters: CompanyFilters, enabled = true) {
   return useQuery({
     queryKey: ['companies', filters],
     queryFn: () => api<Page<Company>>(`/companies${qs({ ...filters })}`),
+    enabled,
     placeholderData: keepPreviousData,
   })
 }
@@ -54,10 +55,13 @@ export function useCompany(id: string | undefined) {
   })
 }
 
-export function useContacts(params: { company_id?: string; section?: ContactSection; search?: string; page?: number }) {
+export function useContacts(
+  params: { company_id?: string; section?: ContactSection; search?: string; page?: number; page_size?: number }, enabled = true,
+) {
   return useQuery({
     queryKey: ['contacts', params],
-    queryFn: () => api<Page<Contact>>(`/contacts${qs({ ...params, page_size: 100 })}`),
+    queryFn: () => api<Page<Contact>>(`/contacts${qs({ page_size: 100, ...params })}`),
+    enabled,
     placeholderData: keepPreviousData,
   })
 }

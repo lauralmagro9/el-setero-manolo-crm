@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { createOrder, useApiMutation, useCompanies, useContacts } from '@/lib/hooks'
-import { cn, fullName } from '@/lib/utils'
+import { createOrder, useApiMutation } from '@/lib/hooks'
+import { cn } from '@/lib/utils'
 import ContactPicker from './ContactPicker'
+import { CompanySelect, ContactSelect } from './CustomerSelect'
 import ItemsEditor, { itemsAreComplete, type EditableItem } from './ItemsEditor'
-import { Button, ErrorMessage, Field, Input, Select, Textarea } from './ui'
+import { Button, ErrorMessage, Field, Input, Textarea } from './ui'
 
 /** Take a new order by hand, for a company or a private customer. */
 export default function NewOrderForm({ onDone }: { onDone: () => void }) {
@@ -13,8 +14,6 @@ export default function NewOrderForm({ onDone }: { onDone: () => void }) {
   const [delivery, setDelivery] = useState('')
   const [notes, setNotes] = useState('')
   const [items, setItems] = useState<EditableItem[]>([{ product_id: '', quantity: '', unit: 'kg' }])
-  const companies = useCompanies({ page_size: 100 })
-  const contacts = useContacts({ company_id: company || undefined })
 
   const mutation = useApiMutation(() => createOrder({
     company_id: individual ? null : company, contact_id: contact || null,
@@ -41,18 +40,9 @@ export default function NewOrderForm({ onDone }: { onDone: () => void }) {
       {/* Outside the form below: the contact picker opens a form of its own */}
       {individual ? <ContactPicker value={contact} onChange={setContact} /> : (
         <>
-          <Field label="Empresa *">
-            <Select value={company} onChange={(e) => { setCompany(e.target.value); setContact('') }}>
-              <option value="">Elige una empresa…</option>
-              {companies.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </Select>
-          </Field>
-          <Field label="Contacto">
-            <Select value={contact} onChange={(e) => setContact(e.target.value)}>
-              <option value="">—</option>
-              {company && contacts.data?.items.map((c) => <option key={c.id} value={c.id}>{fullName(c.first_name, c.last_name)}</option>)}
-            </Select>
-          </Field>
+          <CompanySelect label="Empresa *" placeholder="Escribe para buscar…" value={company}
+            onChange={(id) => { setCompany(id); setContact('') }} />
+          <ContactSelect label="Contacto" placeholder="—" companyId={company || undefined} value={contact} disabled={!company} onChange={setContact} />
         </>
       )}
       <form onSubmit={(e) => { e.preventDefault(); mutation.mutate(undefined, { onSuccess: onDone }) }} className="flex flex-col gap-4">

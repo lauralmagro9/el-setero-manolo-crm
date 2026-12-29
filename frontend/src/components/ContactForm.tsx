@@ -1,9 +1,10 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
-import { saveContact, useApiMutation, useCompanies } from '@/lib/hooks'
+import { saveContact, useApiMutation } from '@/lib/hooks'
 import { CUSTOMER_STATUSES, SUPPLIER_STATUSES, type Contact } from '@/lib/types'
 import { blankToNull } from '@/lib/utils'
+import { CompanySelect } from './CustomerSelect'
 import DeleteButton from './DeleteButton'
 import { Button, ErrorMessage, Field, Input, Select, Textarea } from './ui'
 
@@ -21,9 +22,8 @@ type Values = z.infer<typeof schema>
 export default function ContactForm({ contact, companyId, onDone }: {
   contact?: Contact; companyId?: string; onDone: (saved?: Contact) => void
 }) {
-  const companies = useCompanies({ page_size: 100 })
   const mutation = useApiMutation((data: Partial<Contact>) => saveContact(contact?.id, data))
-  const { register, handleSubmit, watch, formState: { errors } } = useForm<Values>({
+  const { register, handleSubmit, watch, setValue, formState: { errors } } = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: {
       company_id: contact?.company_id ?? companyId ?? '', first_name: contact?.first_name ?? '',
@@ -35,18 +35,15 @@ export default function ContactForm({ contact, companyId, onDone }: {
       tax_id: contact?.tax_id ?? '', billing_address: contact?.billing_address ?? '',
     },
   })
-  const isPrivate = !watch('company_id')
+  const company = watch('company_id')
+  const isPrivate = !company
   /** A company contact sends no status (the company keeps it) and no private fiscal data. */
   const payload = (v: Values) => (isPrivate ? v : { ...v, customer_status: '', supplier_status: '', tax_id: '', billing_address: '' })
 
   return (
     <form onSubmit={handleSubmit((v) => mutation.mutate(blankToNull(payload(v)) as Partial<Contact>, { onSuccess: (saved) => onDone(saved) }))} className="flex flex-col gap-4">
-      <Field label="Empresa" error={errors.company_id?.message}>
-        <Select {...register('company_id')} disabled={!!companyId}>
-          <option value="">Sin empresa (particular)</option>
-          {companies.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </Select>
-      </Field>
+      <CompanySelect label="Empresa" placeholder="Sin empresa (particular)" value={company} disabled={!!companyId}
+        error={errors.company_id?.message} onChange={(id) => setValue('company_id', id)} />
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Nombre *" error={errors.first_name?.message}><Input {...register('first_name')} /></Field>
         <Field label="Apellidos"><Input {...register('last_name')} /></Field>

@@ -10,7 +10,7 @@ import {
   useInvoices,
 } from '@/lib/hooks'
 import { INVOICE_STATUS_LABELS, type Invoice, type InvoiceRef } from '@/lib/types'
-import { formatDate, formatMoney, fullName } from '@/lib/utils'
+import { confirmUnpaid, formatDate, formatMoney, fullName } from '@/lib/utils'
 
 /** Contact of a receipt to an individual, with the dialog to change it. */
 function ReceiptContact({ invoice }: { invoice: Invoice }) {
@@ -91,7 +91,10 @@ function Row({ invoice, asRow = false }: { invoice: Invoice; asRow?: boolean }) 
     <StatusSelect
       aria-label={`Estado del pago de ${invoice.invoice_number}`} tone={invoice.paid ? 'green' : 'yellow'}
       value={invoice.paid ? 'paid' : 'unpaid'} disabled={payment.isPending || !issued}
-      onChange={(e) => payment.mutate(e.target.value === 'paid')}
+      onChange={(e) => {
+        const paid = e.target.value === 'paid'
+        if (paid || confirmUnpaid(invoice)) payment.mutate(paid)
+      }}
     >
       <option value="unpaid">
         {Number(invoice.paid_amount) > 0 ? `Pendiente ${formatMoney(invoice.outstanding_amount)}` : 'Pendiente de pago'}

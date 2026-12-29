@@ -15,6 +15,8 @@ RUN npm run build
 # ---- app: API + built frontend in one container (runs migrations, then serves) -------------
 FROM python:3.14-slim AS app
 ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 POETRY_VIRTUALENVS_CREATE=false
+# The app stores local times ("now" and "today" are the ones of the business, not UTC)
+ENV TZ=Europe/Madrid
 WORKDIR /app
 RUN pip install "poetry==2.2.1"
 

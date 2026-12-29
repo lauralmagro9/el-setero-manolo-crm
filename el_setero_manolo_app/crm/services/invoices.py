@@ -16,7 +16,7 @@ from ...audit import current_actor
 from ...config import settings
 from ...utils import (
     CENT, PRICE_STEP, InvoiceAmounts, base_prices_for_total, calculate_invoice_amounts, final_amount, format_money,
-    paginate, series_letters, series_settings, stored_invoice_amounts, total_factor,
+    matches_search, paginate, series_letters, series_settings, stored_invoice_amounts, total_factor,
 )
 from . import deletion
 from . import payments as payments_svc
@@ -632,10 +632,8 @@ def list_invoices(
     if company_id:
         query = query.where(m.Invoice.company_id == company_id)
     if search:
-        like = f"%{search.strip()}%"
-        matches = session.scalars(select(m.Invoice).where(or_(
-            m.Invoice.invoice_number.ilike(like), m.Invoice.traceability_number.ilike(like),
-            m.Invoice.customer_name.ilike(like),
+        matches = session.scalars(select(m.Invoice).where(matches_search(
+            search, m.Invoice.invoice_number, m.Invoice.traceability_number, m.Invoice.customer_name,
         ))).unique().all()
         found = {current_document(invoice).id for invoice in matches} | {invoice.id for invoice in matches}
         query = query.where(m.Invoice.id.in_(found))

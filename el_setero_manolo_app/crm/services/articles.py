@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ... import enums as e
 from ... import models as m
-from ...utils import paginate
+from ...utils import matches_search, paginate
 from .errors import ConflictError, NotFoundError
 
 
@@ -65,10 +65,9 @@ def list_articles(
     if published_to is not None:
         query = query.where(m.Article.published_at < datetime.combine(published_to + timedelta(days=1), time.min))
     if search and search.strip():
-        like = f"%{search.strip()}%"
         query = query.where(
             select(m.ArticleRecording.id)
-            .where(m.ArticleRecording.article_id == m.Article.id, m.ArticleRecording.transcript.ilike(like))
+            .where(m.ArticleRecording.article_id == m.Article.id, matches_search(search, m.ArticleRecording.transcript))
             .exists()
         )
     return paginate(session, query, page, page_size)

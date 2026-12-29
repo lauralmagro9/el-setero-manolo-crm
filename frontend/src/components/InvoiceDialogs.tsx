@@ -2,10 +2,11 @@ import { useQuery } from '@tanstack/react-query'
 import { Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import {
-  addPayment, convertToReagp, deletePayment, previewInvoice, rectifyInvoice, useApiMutation, useCompanies, useInvoiceConfig, voidInvoice,
+  addPayment, convertToReagp, deletePayment, previewInvoice, rectifyInvoice, useApiMutation, useInvoiceConfig, voidInvoice,
 } from '@/lib/hooks'
 import { PAYMENT_METHODS, type FiscalData, type Invoice, type InvoiceLinePayload, type InvoiceTotals, type PaymentMethod } from '@/lib/types'
 import { formatDate, formatDateTime, formatMoney, formatPercent } from '@/lib/utils'
+import { CompanySelect } from './CustomerSelect'
 import { Button, ErrorMessage, Field, Input, Modal, Select, Textarea } from './ui'
 
 /** Base, VAT, REAGP amounts and total of some lines, as the server will compute them. */
@@ -47,9 +48,6 @@ export function ConvertDialog({ invoice, onClose, onDone }: {
   const companyId = invoice.company_id
   const suggested = invoice.suggested_company
   const [chosen, setChosen] = useState(suggested?.id ?? '')
-  const companies = useCompanies({ page_size: 100 })
-  // The proposed company is offered even when it is not among the first ones listed
-  const options = [...(suggested ? [suggested] : []), ...(companies.data?.items ?? []).filter((c) => c.id !== suggested?.id)]
   // The customer pays the same with or without receipt: the prices of the document are final prices
   const lines = invoice.items.map((l) => ({ quantity: l.quantity, final_unit_price: l.unit_price }))
   const preview = useQuery({
@@ -73,15 +71,11 @@ export function ConvertDialog({ invoice, onClose, onDone }: {
         {companyId ? (
           <p className="text-sm">Cliente: <strong>{invoice.customer_name}</strong></p>
         ) : (
-          <Field label="Empresa que recibe el recibo *">
-            <Select value={chosen} onChange={(e) => setChosen(e.target.value)}>
-              <option value="">Elige una empresa…</option>
-              {options.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}{c.id === suggested?.id ? ' (empresa del contacto)' : ''}</option>
-              ))}
-            </Select>
-            <span className="text-xs font-normal text-muted">Se usan sus datos fiscales: necesita nombre fiscal, NIF/CIF y dirección fiscal.</span>
-          </Field>
+          <div className="flex flex-col gap-1.5">
+            <CompanySelect label="Empresa que recibe el recibo *" placeholder="Escribe para buscar…" value={chosen} onChange={setChosen} />
+            {suggested && chosen === suggested.id && <span className="text-xs text-muted">Es la empresa del contacto.</span>}
+            <span className="text-xs text-muted">Se usan sus datos fiscales: necesita nombre fiscal, NIF/CIF y dirección fiscal.</span>
+          </div>
         )}
         <Totals totals={preview.data} before={same ? undefined : before} />
         {same && <p className="text-sm">El cliente paga lo mismo: <strong>{formatMoney(before)}</strong>. La base se calcula para que, con la compensación y la retención, salga ese total.</p>}
@@ -258,7 +252,7 @@ export function PaymentsDialog({ invoice, onClose }: { invoice: Invoice; onClose
   const collectable = invoice.status === 'emitida' && Number(invoice.outstanding_amount) > 0
 
   return (
-    <Modal title={`Cobros de ${invoice.invoice_number}`} onClose={onClose}>
+    <Modal title={`Cobros de ${invoice.invoice_number}`} onClose={onClose} savedKey={invoice.payments.length}>
       <div className="flex flex-col gap-4">
         <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 rounded-lg bg-primary-soft p-3 text-sm">
           <dt>Total</dt><dd className="text-right">{formatMoney(invoice.totals?.total ?? 0)}</dd>

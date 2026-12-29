@@ -57,6 +57,13 @@ export function formatMoney(value: string | number): string {
   return EURO.format(Number(value))
 }
 
+/** Ask before marking a document as pending, which removes its recorded payments (nothing to ask without them). */
+export function confirmUnpaid(invoice: { invoice_number: string | null; payments: unknown[] }): boolean {
+  const count = invoice.payments.length
+  const what = count === 1 ? 'Se quitará el cobro registrado' : `Se quitarán los ${count} cobros registrados`
+  return count === 0 || confirm(`${what} de ${invoice.invoice_number}. ¿Marcar como pendiente?`)
+}
+
 /** A fraction as a percentage: 0.04 -> "4 %". */
 export function formatPercent(fraction: string | number): string {
   return `${(Number(fraction) * 100).toLocaleString('es-ES', { maximumFractionDigits: 2 })} %`

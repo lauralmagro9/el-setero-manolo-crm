@@ -2,12 +2,13 @@
 
 import uuid
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ... import models as m
 from ... import schemas as s
+from ...utils import matches_search
 from .errors import ConflictError, NotFoundError
 
 
@@ -20,8 +21,7 @@ def list_products(session: Session, active_only: bool = True, search: str | None
     if active_only:
         query = query.where(m.Product.is_active)
     if search:
-        like = f"%{search.strip()}%"
-        query = query.where(or_(m.Product.name.ilike(like), m.Product.species.ilike(like), m.Product.description.ilike(like)))
+        query = query.where(matches_search(search, m.Product.name, m.Product.species, m.Product.description))
     return list(session.scalars(query))
 
 

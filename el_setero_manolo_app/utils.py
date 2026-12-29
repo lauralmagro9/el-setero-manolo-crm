@@ -9,7 +9,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
 
 import httpx
-from sqlalchemy import Enum, Select, Uuid, func, select
+from sqlalchemy import ColumnElement, Enum, Select, Uuid, and_, func, select, true
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .config import Section
@@ -51,6 +51,31 @@ def paginate(session: Session, query: Select, page: int, page_size: int) -> tupl
     total = session.scalar(select(func.count()).select_from(query.order_by(None).subquery()))
     rows = session.scalars(query.limit(page_size).offset((page - 1) * page_size)).unique().all()
     return list(rows), total or 0
+
+
+# Accented letters and what they are searched as (typing "malaga" must find "Málaga")
+ACCENTED, PLAIN = "áàäâãéèëêíìïîóòöôõúùüûñç", "aaaaaeeeeiiiiooooouuuunc"
+_FOLD = str.maketrans(ACCENTED, PLAIN)
+
+
+def fold_text(value: str) -> str:
+    """Return `value` in lower case and without accents."""
+    return value.lower().translate(_FOLD)
+
+
+def fold_column(column) -> ColumnElement[str]:
+    """Return the SQL expression equivalent to `fold_text` for a column."""
+    # Capitals are listed too: depending on its locale, the database may not lower accented ones
+    return func.lower(func.translate(column, ACCENTED + ACCENTED.upper(), PLAIN + PLAIN))
+
+
+def matches_search(search: str, *columns) -> ColumnElement[bool]:
+    """Return the condition of a search box: every word appears in some of the columns.
+
+    Case and accents are ignored, and the words may be in different columns (first and last name).
+    """
+    text = fold_column(func.concat_ws(" ", *columns))
+    return and_(true(), *(text.contains(word, autoescape=True) for word in fold_text(search).split()))
 
 
 CENT = Decimal("0.01")

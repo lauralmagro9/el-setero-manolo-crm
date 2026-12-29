@@ -4,10 +4,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import CommunicationPreferences from '@/components/CommunicationPreferences'
 import ContactForm from '@/components/ContactForm'
 import InteractionForm from '@/components/InteractionForm'
-import InteractionItem from '@/components/InteractionItem'
+import InteractionHistory from '@/components/InteractionHistory'
 import OrderSection from '@/components/OrderSection'
-import { Badge, Button, Card, EmptyState, ErrorMessage, Modal, Spinner } from '@/components/ui'
-import { useContact, useInteractions } from '@/lib/hooks'
+import { Badge, Button, Card, ErrorMessage, Modal, Spinner } from '@/components/ui'
+import { useContact } from '@/lib/hooks'
 import { fullName } from '@/lib/utils'
 
 /** One contact (of a company or private) with their orders and interactions. */
@@ -17,7 +17,6 @@ export default function ContactDetailPage() {
   const { data: contact, isLoading, error } = useContact(id)
   const [editing, setEditing] = useState(false)
   const [adding, setAdding] = useState(false)
-  const interactions = useInteractions({ contact_id: id })
   if (isLoading) return <Spinner />
   if (error || !contact) return <ErrorMessage error={error} />
 
@@ -57,12 +56,7 @@ export default function ContactDetailPage() {
           <h2 className="text-lg font-semibold">Interacciones</h2>
           <Button variant="outline" onClick={() => setAdding(true)}><Plus className="size-4" /> Interacción</Button>
         </div>
-        <ErrorMessage error={interactions.error} />
-        {interactions.data?.items.length === 0 ? <EmptyState>Sin interacciones todavía.</EmptyState> : (
-          <div className="flex flex-col gap-3">
-            {interactions.data?.items.map((i) => <InteractionItem key={i.id} item={i} showCompany={false} />)}
-          </div>
-        )}
+        <InteractionHistory key={contact.id} contactId={contact.id} />
       </section>
 
       {adding && (

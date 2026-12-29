@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { saveInteraction, saveOrder, useApiMutation, useCompanies, useContacts } from '@/lib/hooks'
+import { saveInteraction, saveOrder, useApiMutation } from '@/lib/hooks'
 import { ORDER_STATUSES, type Order, type OrderStatus } from '@/lib/types'
-import { fullName } from '@/lib/utils'
+import { CompanySelect, ContactSelect } from './CustomerSelect'
 import ItemsEditor, { itemsAreComplete, type EditableItem } from './ItemsEditor'
 import { Button, ErrorMessage, Field, Input, Select, Textarea } from './ui'
 
@@ -29,8 +29,6 @@ export default function OrderLinkForm({ interactionId, companyId, contactId, ord
   )
   // A private customer (an order without company, or a note with only a contact) accepts any contact
   const individual = order ? !order.company_id : !companyId && !!contactId
-  const companies = useCompanies({ page_size: 100 })
-  const contacts = useContacts({ company_id: company || undefined })
 
   const mutation = useApiMutation(async () => {
     const link = { ...(individual ? {} : { company_id: company }), contact_id: contact || null }
@@ -51,19 +49,10 @@ export default function OrderLinkForm({ interactionId, companyId, contactId, ord
       className="flex flex-col gap-4"
     >
       {!individual && (
-        <Field label="Empresa *">
-          <Select value={company} onChange={(e) => { setCompany(e.target.value); setContact('') }} required>
-            <option value="">Elige una empresa…</option>
-            {companies.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </Select>
-        </Field>
+        <CompanySelect label="Empresa *" placeholder="Escribe para buscar…" value={company}
+          onChange={(id) => { setCompany(id); setContact('') }} />
       )}
-      <Field label="Contacto">
-        <Select value={contact} onChange={(e) => setContact(e.target.value)}>
-          <option value="">—</option>
-          {(company || individual) && contacts.data?.items.map((c) => <option key={c.id} value={c.id}>{fullName(c.first_name, c.last_name)}</option>)}
-        </Select>
-      </Field>
+      <ContactSelect label="Contacto" placeholder="—" companyId={company || undefined} value={contact} disabled={!company && !individual} onChange={setContact} />
       {order && (
         <>
           <ItemsEditor items={items} onChange={setItems} withPrice />

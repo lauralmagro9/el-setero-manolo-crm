@@ -3,14 +3,14 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ... import enums as e
 from ... import models as m
 from ... import schemas as s
 from ...config import settings
-from ...utils import paginate
+from ...utils import matches_search, paginate
 from .companies import get_company, get_contact
 from .errors import InvalidReferenceError, NotFoundError
 
@@ -43,10 +43,8 @@ def list_interactions(
     if unassigned:
         query = query.where(m.Interaction.company_id.is_(None), m.Interaction.contact_id.is_(None))
     if search:
-        like = f"%{search.strip()}%"
-        query = query.where(or_(
-            m.Interaction.summary.ilike(like), m.Interaction.notes.ilike(like),
-            m.Interaction.transcript.ilike(like),
+        query = query.where(matches_search(
+            search, m.Interaction.summary, m.Interaction.notes, m.Interaction.transcript,
         ))
     return paginate(session, query, page, page_size)
 

@@ -1,13 +1,14 @@
 import { Mic, Pencil } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { saveInteraction, useApiMutation, useCompanies } from '@/lib/hooks'
+import { saveInteraction, useApiMutation } from '@/lib/hooks'
 import type { Interaction } from '@/lib/types'
 import { formatDateTime, fullName } from '@/lib/utils'
+import { CompanySelect } from './CustomerSelect'
 import DeleteButton from './DeleteButton'
 import InteractionForm from './InteractionForm'
 import { AgentActions, QuestionAnswer } from './NoteAgentInfo'
-import { Badge, Button, Card, ErrorMessage, Modal, Select } from './ui'
+import { Badge, Button, Card, ErrorMessage, Modal } from './ui'
 
 const statusTone = { pendiente: 'yellow', procesando: 'yellow', procesada: 'green', requiere_respuesta: 'yellow', error: 'red' } as const
 const statusLabel = { pendiente: 'pendiente', procesando: 'procesando', procesada: 'procesada', requiere_respuesta: 'espera tu respuesta', error: 'error' } as const
@@ -16,7 +17,6 @@ const statusLabel = { pendiente: 'pendiente', procesando: 'procesando', procesad
 export default function InteractionItem({ item, showCompany = true }: { item: Interaction; showCompany?: boolean }) {
   const [companyId, setCompanyId] = useState('')
   const [editing, setEditing] = useState(false)
-  const companies = useCompanies({ page_size: 100 })
   const assign = useApiMutation(() => saveInteraction(item.id, { company_id: companyId }))
   const isVoice = item.source === 'nota_de_voz'
 
@@ -50,12 +50,9 @@ export default function InteractionItem({ item, showCompany = true }: { item: In
       )}
       {(isVoice || item.source === 'manual') && item.processing_status !== 'pendiente' && <AgentActions interactionId={item.id} />}
       {!item.company_id && !item.contact_id && (
-        <div className="flex flex-wrap gap-2 pt-1">
+        <div className="flex flex-col items-start gap-2 pt-1">
           <Badge tone="yellow">Sin asignar</Badge>
-          <Select className="min-w-0 flex-1 py-1.5 text-sm" value={companyId} onChange={(e) => setCompanyId(e.target.value)} aria-label="Asignar empresa">
-            <option value="">Asignar a empresa…</option>
-            {companies.data?.items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </Select>
+          <div className="w-full"><CompanySelect label="Asignar a empresa" placeholder="Escribe su nombre…" value={companyId} onChange={setCompanyId} /></div>
           <Button className="min-h-9" disabled={!companyId} loading={assign.isPending} onClick={() => assign.mutate(undefined)}>Asignar</Button>
           <ErrorMessage error={assign.error} />
         </div>

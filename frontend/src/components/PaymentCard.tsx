@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { setInvoicePaid, setPaymentMethod, useApiMutation } from '@/lib/hooks'
 import { PAYMENT_METHODS, type Invoice, type PaymentMethod } from '@/lib/types'
-import { formatDate, formatMoney } from '@/lib/utils'
+import { confirmUnpaid, formatDate, formatMoney } from '@/lib/utils'
 import { Card, ErrorMessage, Field, Select, ToggleChip } from './ui'
 
 /** Dropdown with the payment methods; empty when it is not known. */
@@ -23,15 +23,11 @@ export default function PaymentCard({ invoice }: { invoice: Invoice }) {
   const pay = useApiMutation((paid: boolean) => setInvoicePaid(invoice.id, paid, method))
   const change = useApiMutation(({ id, next }: { id: string; next: PaymentMethod | null }) => setPaymentMethod(invoice.id, id, next))
   const { payments, paid } = invoice
-  const markUnpaid = () => {
-    const what = payments.length === 1 ? 'el cobro registrado' : `los ${payments.length} cobros registrados`
-    if (payments.length === 0 || confirm(`Se quitará ${what} de ${invoice.invoice_number}. ¿Marcar como pendiente?`)) pay.mutate(false)
-  }
   return (
     <Card className="mb-6 flex flex-col gap-3 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-2 text-lg font-semibold">Pago</h2>
-        <ToggleChip tone="yellow" on={!paid} disabled={pay.isPending} onClick={() => paid && markUnpaid()}>Pendiente de pago</ToggleChip>
+        <ToggleChip tone="yellow" on={!paid} disabled={pay.isPending} onClick={() => paid && confirmUnpaid(invoice) && pay.mutate(false)}>Pendiente de pago</ToggleChip>
         <ToggleChip tone="green" on={paid} disabled={pay.isPending} onClick={() => !paid && pay.mutate(true)}>Pagada</ToggleChip>
       </div>
       {payments.map((p) => (
