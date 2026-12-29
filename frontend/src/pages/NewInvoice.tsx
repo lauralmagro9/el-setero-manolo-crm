@@ -207,11 +207,13 @@ export default function NewInvoicePage() {
   // A delivery note instead of an invoice: no number and no VAT (truffle series)
   const [deliveryNote, setDeliveryNote] = useState(false)
   // Set when coming from the "Crear factura" button of an order: its customer and lines are filled in
-  const order = (useLocation().state as { order?: Order } | null)?.order
+  // or from the page of a company: only its customer is
+  const start = useLocation().state as { order?: Order; companyId?: string; contactId?: string } | null
+  const order = start?.order
+  const startCompany = order ? order.company_id ?? undefined : start?.companyId
   const navigate = useNavigate()
-  const orderCompany = useCompany(order?.company_id ?? undefined)
+  const orderCompany = useCompany(startCompany)
   const [selected, setPicked] = useState<Company | null>(null)
-  const picked = selected ?? orderCompany.data ?? null
   const [editingBilling, setEditingBilling] = useState(false)
   // First screen: choose the receipt (`kind`, then its option); second screen (`chosen`): its data
   const [kind, setKind] = useState<Kind | null>(null)
@@ -219,18 +221,19 @@ export default function NewInvoicePage() {
   const issue = useApiMutation((data: InvoicePayload) => createInvoice(data))
   const deliver = useApiMutation((data: InvoicePayload) => createDeliveryNote(toDeliveryPayload(data)))
 
-  const defaults = (from?: Order): Values => ({
-    ...companyDefaults(), customer_status: 'Cliente', mode: 'existing', company_id: from?.company_id ?? '',
-    contact_id: from?.contact_id ?? '', invoice_type: 'VDA', buyer_type: 'empresa', reagp: false, traceability: true,
+  const defaults = (from?: Order, customer?: { companyId?: string; contactId?: string } | null): Values => ({
+    ...companyDefaults(), customer_status: 'Cliente', mode: 'existing', company_id: from?.company_id ?? customer?.companyId ?? '',
+    contact_id: from?.contact_id ?? customer?.contactId ?? '', invoice_type: 'VDA', buyer_type: 'empresa', reagp: false, traceability: true,
     issue_date: todayInput(), operation_date: todayInput(), notes: '',
     lines: from?.items.length
       ? from.items.map((i) => ({ order_item_id: i.id, product_id: i.product_id, description: i.product_description || i.product_name, unit: i.unit, quantity: String(Number(i.quantity)), unit_price: '' }))
       : [{ ...emptyLine }],
   })
-  const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: defaults(order) })
+  const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: defaults(order, order ? null : start) })
   const { register, control, handleSubmit, setValue, reset, formState: { errors } } = form
   const { fields, append, remove } = useFieldArray({ control, name: 'lines' })
   const [mode, invoiceType, buyerType, lines] = useWatch({ control, name: ['mode', 'invoice_type', 'buyer_type', 'lines'] })
+  const picked = selected ?? (mode === 'existing' ? orderCompany.data ?? null : null)
   const [reagp, traceability] = useWatch({ control, name: ['reagp', 'traceability'] })
   const contactId = useWatch({ control, name: 'contact_id' })
   const needsCompany = buyerType === 'empresa'
@@ -259,6 +262,7 @@ export default function NewInvoicePage() {
   function chooseMode(next: 'existing' | 'new') {
     setValue('mode', next)
     if (next === 'new') { setPicked(null); setValue('company_id', '') }
+    else if (startCompany && !form.getValues('company_id')) setValue('company_id', startCompany)
   }
 
   function pick(c: Company) {

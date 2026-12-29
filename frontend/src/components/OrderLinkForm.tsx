@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { saveInteraction, saveOrder, useApiMutation } from '@/lib/hooks'
+import { saveInteraction, saveOrder, useApiMutation, useLastPrices } from '@/lib/hooks'
 import { ORDER_STATUSES, type Order, type OrderStatus } from '@/lib/types'
 import { CompanySelect, ContactSelect } from './CustomerSelect'
 import ItemsEditor, { itemsAreComplete, type EditableItem } from './ItemsEditor'
@@ -30,6 +30,8 @@ export default function OrderLinkForm({ interactionId, companyId, contactId, ord
   // A private customer (an order without company, or a note with only a contact) accepts any contact
   const individual = order ? !order.company_id : !companyId && !!contactId
 
+  const lastPrices = useLastPrices({ company_id: company || undefined, contact_id: company ? undefined : contact || undefined, exclude_order_id: order?.id }).data
+
   const mutation = useApiMutation(async () => {
     const link = { ...(individual ? {} : { company_id: company }), contact_id: contact || null }
     if (order) {
@@ -55,7 +57,7 @@ export default function OrderLinkForm({ interactionId, companyId, contactId, ord
       <ContactSelect label="Contacto" placeholder="—" companyId={company || undefined} value={contact} disabled={!company && !individual} onChange={setContact} />
       {order && (
         <>
-          <ItemsEditor items={items} onChange={setItems} withPrice />
+          <ItemsEditor items={items} onChange={setItems} withPrice lastPrices={lastPrices} />
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Fecha de entrega"><Input type="date" value={delivery} onChange={(e) => setDelivery(e.target.value)} /></Field>
             <Field label="Estado">

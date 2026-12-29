@@ -5,7 +5,7 @@ import type {
   AgentAction, AgentProposal, CommunicationOptions, CommunicationPreference, CompanyFact, CompanyFacts, FiscalChangeAlert, Task,
   Alert, Analytics, Article, ArticleStatus, Company, CompanyDetail, Contact, ContactSection, ConvertPayload, CustomerStatus, Dashboard, DeliveryNote,
   DeliveryNotePayload, Interaction, Invoice,
-  InvoiceConfig, InvoicePayload, InvoiceTotals, InvoiceType, Order, OrderAgentRun, OrderDraft, OrderStatus, Page, PaymentMethod, PaymentPayload, PipelineCard, PreviewLinePayload, Product, Receivables, RectifyPayload, SalesSummary, VoiceMemo,
+  InvoiceConfig, InvoicePayload, InvoiceTotals, InvoiceType, LastPrice, Order, OrderAgentRun, OrderDraft, OrderStatus, Page, PaymentMethod, PaymentPayload, PipelineCard, PreviewLinePayload, Product, Receivables, RectifyPayload, SalesSummary, VoiceMemo,
 } from './types'
 
 export function useSalesSummary() {
@@ -184,7 +184,12 @@ export function useInvoiceTotals(lines: PreviewLinePayload[], invoiceType?: Invo
   })
 }
 
-export interface InvoiceFilters { search?: string; email_status?: string; convertible?: string; page?: number }
+export interface InvoiceFilters {
+  search?: string; email_status?: string; convertible?: string; company_id?: string
+  payment?: string // pending, overdue or paid
+  issued_from?: string; issued_to?: string // YYYY-MM-DD, both included
+  page?: number; page_size?: number
+}
 
 export function useInvoices(filters: InvoiceFilters) {
   return useQuery({
@@ -227,7 +232,6 @@ export const setPaymentMethod = (invoiceId: string, paymentId: string, method: P
 export const deletePayment = (invoiceId: string, paymentId: string) =>
   api<Invoice>(`/invoices/${invoiceId}/payments/${paymentId}`, { method: 'DELETE' })
 
-/** What is still to collect, grouped by days overdue. */
 /** Issued documents whose company changed its fiscal data since (alerts of the home screen). */
 export function useFiscalAlerts() {
   return useQuery({ queryKey: ['invoices', 'fiscal-alerts'], queryFn: () => api<FiscalChangeAlert[]>('/invoices/fiscal-alerts') })
@@ -237,8 +241,12 @@ export function useFiscalAlerts() {
 export const dismissFiscalAlert = (id: string) =>
   api<void>(`/invoices/${id}/fiscal-alert/dismiss`, { method: 'POST' })
 
-export function useReceivables() {
-  return useQuery({ queryKey: ['invoices', 'receivables'], queryFn: () => api<Receivables>('/invoices/receivables') })
+/** What is still to collect (from one company or from all), grouped by days overdue. */
+export function useReceivables(companyId?: string) {
+  return useQuery({
+    queryKey: ['invoices', 'receivables', companyId],
+    queryFn: () => api<Receivables>(`/invoices/receivables${qs({ company_id: companyId })}`),
+  })
 }
 
 /** Cover traceability documents of one customer with a REAGP receipt. */
@@ -280,6 +288,10 @@ export function useDeliveryNotes(filters: DeliveryNoteFilters) {
     queryFn: () => api<Page<DeliveryNote>>(`/delivery-notes${qs({ ...filters })}`),
     placeholderData: keepPreviousData,
   })
+}
+
+export function useDeliveryNote(id: string | undefined) {
+  return useQuery({ queryKey: ['delivery-notes', 'detail', id], queryFn: () => api<DeliveryNote>(`/delivery-notes/${id}`), enabled: !!id })
 }
 
 export const createDeliveryNote = (data: DeliveryNotePayload) =>
@@ -378,6 +390,15 @@ export function useOrders(filters: OrderFilters) {
 
 export function useOrder(id: string | null | undefined) {
   return useQuery({ queryKey: ['order', id], queryFn: () => api<Order>(`/orders/${id}`), enabled: !!id })
+}
+
+/** Latest price of each product for a company or, without it, a private customer. */
+export function useLastPrices(filters: { company_id?: string; contact_id?: string; exclude_order_id?: string }) {
+  return useQuery({
+    queryKey: ['orders', 'last-prices', filters],
+    queryFn: () => api<LastPrice[]>(`/orders/last-prices${qs({ ...filters })}`),
+    enabled: !!(filters.company_id || filters.contact_id),
+  })
 }
 
 export function useInteraction(id: string | null | undefined) {

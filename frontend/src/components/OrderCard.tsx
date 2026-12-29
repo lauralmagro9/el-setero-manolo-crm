@@ -1,4 +1,4 @@
-import { Bot, FileText, Pencil } from 'lucide-react'
+import { Bot, FileText, Pencil, Repeat } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { saveOrder, useApiMutation } from '@/lib/hooks'
@@ -7,6 +7,7 @@ import { formatDate, formatDateTime, fullName, productLabel } from '@/lib/utils'
 import DeleteButton from './DeleteButton'
 import { ORDER_TONE } from './orderTone'
 import OrderLinkForm from './OrderLinkForm'
+import RepeatOrderForm from './RepeatOrderForm'
 import { Badge, Button, Card, ErrorMessage, Modal, StatusSelect } from './ui'
 
 const eur = (v: string | number) => new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: 4 }).format(Number(v))
@@ -15,10 +16,11 @@ const eur = (v: string | number) => new Intl.NumberFormat('es-ES', { style: 'cur
  * One order with its lines, invoices (and whether they are paid) and the edit dialog.
  * With `asRow` it is a table row (columns: see the orders page); otherwise a card.
  */
-export default function OrderCard({ order, showCompany = true, asRow = false }: {
-  order: Order; showCompany?: boolean; asRow?: boolean
+export default function OrderCard({ order, showCompany = true, asRow = false, onDeleted }: {
+  order: Order; showCompany?: boolean; asRow?: boolean; onDeleted?: () => void
 }) {
   const [editing, setEditing] = useState(false)
+  const [repeating, setRepeating] = useState(false)
   const changeStatus = useApiMutation((next: OrderStatus) => saveOrder(order.id, { status: next }))
   const company = order.company ? (
     <Link to={`/crm/empresas/${order.company.id}`} className="font-semibold text-primary underline-offset-2 hover:underline">
@@ -64,7 +66,7 @@ export default function OrderCard({ order, showCompany = true, asRow = false }: 
   const invoices = (order.invoices.length > 0 || order.delivery_note) && (
     <div className="flex flex-wrap gap-2">
       {order.delivery_note && (
-        <Link to="/crm/facturas/hojas-entrega">
+        <Link to={`/crm/facturas/hojas-entrega/${order.delivery_note.id}`}>
           <Badge tone={order.invoices.length > 0 ? 'neutral' : 'yellow'}>
             Hoja de entrega {formatDate(order.delivery_note.delivery_date)}{order.invoices.length === 0 && ' · Sin facturar'}
           </Badge>
@@ -78,7 +80,7 @@ export default function OrderCard({ order, showCompany = true, asRow = false }: 
     </div>
   )
   const voiceNote = order.source_interaction_id && (
-    <Link to="/crm/interacciones" className="text-sm text-primary underline">Ver nota de voz</Link>
+    <Link to={`/crm/interacciones/${order.source_interaction_id}`} className="text-sm text-primary underline">Ver nota de voz</Link>
   )
   // An order is invoiced (or delivered with a delivery note) once, from the invoice form already filled with it
   const invoiceButton = order.invoices.length === 0 && !order.delivery_note && order.status !== 'Cancelado' && (
@@ -87,11 +89,16 @@ export default function OrderCard({ order, showCompany = true, asRow = false }: 
     </Link>
   )
   const editButton = <Button variant="outline" className="min-h-9" onClick={() => setEditing(true)}><Pencil className="size-4" /> Editar</Button>
+  const repeatButton = <Button variant="outline" className="min-h-9" onClick={() => setRepeating(true)}><Repeat className="size-4" /> Repetir</Button>
   const deleteButton = (
-    <DeleteButton iconOnly path={`/orders/${order.id}`} label="Borrar pedido"
+    <DeleteButton iconOnly onDone={onDeleted} path={`/orders/${order.id}`} label="Borrar pedido"
       confirmText={`¿Borrar el pedido de ${order.company?.name ?? (order.contact ? fullName(order.contact.first_name, order.contact.last_name) : 'un particular')} del ${formatDateTime(order.requested_at)}? También se borrarán sus tareas y avisos.`} />
   )
-  const dialog = editing && (
+  const dialog = repeating ? (
+    <Modal title="Repetir pedido" onClose={() => setRepeating(false)}>
+      <RepeatOrderForm order={order} onDone={() => setRepeating(false)} />
+    </Modal>
+  ) : editing && (
     <Modal title="Editar pedido" onClose={() => setEditing(false)}>
       <OrderLinkForm
         interactionId={order.source_interaction_id} companyId={order.company_id}
@@ -114,7 +121,7 @@ export default function OrderCard({ order, showCompany = true, asRow = false }: 
         <td className="p-3">{formatDateTime(order.requested_at)}</td>
         <td className="p-3">{order.requested_delivery_date ? formatDate(order.requested_delivery_date) : <span className="text-muted">Sin fecha</span>}</td>
         <td className="p-3">{invoices}</td>
-        <td className="p-3"><div className="flex min-w-72 flex-wrap justify-end gap-2">{invoiceButton}{editButton}{deleteButton}</div>{dialog}</td>
+        <td className="p-3"><div className="flex min-w-72 flex-wrap justify-end gap-2">{invoiceButton}{repeatButton}{editButton}{deleteButton}</div>{dialog}</td>
       </tr>
     )
   }
@@ -137,7 +144,7 @@ export default function OrderCard({ order, showCompany = true, asRow = false }: 
       {order.notes && <p className="text-sm">{order.notes}</p>}
       <div className="flex items-center justify-between">
         {voiceNote || <span />}
-        <div className="flex flex-wrap justify-end gap-2">{invoiceButton}{editButton}{deleteButton}</div>
+        <div className="flex flex-wrap justify-end gap-2">{invoiceButton}{repeatButton}{editButton}{deleteButton}</div>
       </div>
       {dialog}
     </Card>

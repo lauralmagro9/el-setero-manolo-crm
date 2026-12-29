@@ -1205,6 +1205,7 @@ class ReceivableOut(BaseModel):
     invoice_number: str | None
     customer_name: str | None
     company_id: uuid.UUID | None
+    contact: ContactRef | None = None  # who took a receipt to an individual
     issue_date: date | None
     due_date: date | None
     days_overdue: int  # 0 when not due yet
@@ -1232,6 +1233,15 @@ class InvoiceEmailStatusIn(BaseModel):
     """Whether an invoice counts as sent, set by hand (nothing is emailed)."""
 
     sent: bool
+
+
+class LastPriceOut(BaseModel):
+    """The latest price agreed with a customer for a product."""
+
+    product_id: uuid.UUID
+    unit: str
+    agreed_unit_price_after_tax: Decimal
+    requested_at: datetime  # when that order was taken
 
 
 class OrderInvoiceRef(BaseModel):

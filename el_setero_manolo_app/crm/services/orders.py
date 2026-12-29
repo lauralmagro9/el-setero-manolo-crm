@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from ... import enums as e
@@ -55,6 +55,34 @@ def list_orders(
     if delivery_to:
         query = query.where(m.Order.requested_delivery_date <= delivery_to)
     return paginate(session, query, page, page_size)
+
+
+def last_prices(
+    session: Session, *, company_id: uuid.UUID | None = None, contact_id: uuid.UUID | None = None,
+    exclude_order_id: uuid.UUID | None = None,
+) -> list[s.LastPriceOut]:
+    """Return the latest price agreed for each product with a company (its people included) or a private customer.
+
+    Cancelled orders do not count, nor `exclude_order_id` (the one being edited).
+    """
+    if not company_id and not contact_id:
+        return []
+    query = (
+        select(m.OrderItem.product_id, m.OrderItem.unit, m.OrderItem.agreed_unit_price_after_tax, m.Order.requested_at)
+        .join(m.Order, m.Order.id == m.OrderItem.order_id)
+        .outerjoin(m.Contact, m.Contact.id == m.Order.contact_id)
+        .where(
+            m.OrderItem.agreed_unit_price_after_tax.is_not(None), m.OrderItem.deleted_at.is_(None),
+            m.Order.deleted_at.is_(None), m.Order.status != e.OrderStatus.CANCELLED,
+            or_(m.Order.company_id == company_id, m.Contact.company_id == company_id) if company_id
+            else m.Order.contact_id == contact_id,
+        )
+        .distinct(m.OrderItem.product_id)
+        .order_by(m.OrderItem.product_id, m.Order.requested_at.desc(), m.OrderItem.id)
+    )
+    if exclude_order_id:
+        query = query.where(m.Order.id != exclude_order_id)
+    return [s.LastPriceOut(**row) for row in session.execute(query).mappings()]
 
 
 def get_order(session: Session, order_id: uuid.UUID) -> m.Order:

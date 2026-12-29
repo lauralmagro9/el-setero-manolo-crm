@@ -1,9 +1,9 @@
-import { Download, FileText, Link2, Plus } from 'lucide-react'
+import { ArrowLeft, Download, FileText, Link2, Plus } from 'lucide-react'
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import DeleteButton from '@/components/DeleteButton'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Field, Input, Modal, PageHeader, Select, Spinner, Textarea } from '@/components/ui'
-import { downloadDeliveryNotePdf, invoiceDeliveryNotes, linkDeliveryNoteOrder, useApiMutation, useDeliveryNotes, useOrders } from '@/lib/hooks'
+import { downloadDeliveryNotePdf, invoiceDeliveryNotes, linkDeliveryNoteOrder, useApiMutation, useDeliveryNote, useDeliveryNotes, useOrders } from '@/lib/hooks'
 import type { DeliveryNote } from '@/lib/types'
 import { formatDate, formatDateTime, formatMoney, productLabel, todayInput } from '@/lib/utils'
 
@@ -92,14 +92,19 @@ function InvoiceDialog({ notes, onClose }: { notes: DeliveryNote[]; onClose: () 
 }
 
 /** One delivery note: checkbox (pending ones), date, customer, goods, total, state and actions. */
-function NoteRow({ note, checked, disabled, onToggle }: { note: DeliveryNote; checked: boolean; disabled: boolean; onToggle: () => void }) {
+function NoteRow({ note, checked, disabled, onToggle, onDeleted }: {
+  note: DeliveryNote; checked?: boolean; disabled?: boolean
+  /** Without it there is no checkbox. */
+  onToggle?: () => void
+  onDeleted?: () => void
+}) {
   const [error, setError] = useState<unknown>(null)
   const [linking, setLinking] = useState(false)
   const pending = note.invoice === null
   return (
     <Card className="flex flex-col gap-2">
       <div className="flex flex-wrap items-start gap-3">
-        {pending && (
+        {pending && onToggle && (
           <input type="checkbox" className="mt-1 size-5" checked={checked} disabled={disabled} onChange={onToggle}
             aria-label={`Seleccionar la hoja de entrega del ${formatDate(note.delivery_date)} de ${note.customer_name}`} />
         )}
@@ -120,20 +125,40 @@ function NoteRow({ note, checked, disabled, onToggle }: { note: DeliveryNote; ch
         {pending
           ? <Badge tone="yellow">Pendiente de facturar</Badge>
           : <Link to={`/crm/facturas/${note.invoice!.id}`}><Badge tone="green">Facturada en {note.invoice!.invoice_number}</Badge></Link>}
-        {note.order && <Link to="/crm/pedidos"><Badge>Pedido del {formatDate(note.order.requested_at.slice(0, 10))}</Badge></Link>}
+        {note.order && <Link to={`/crm/pedidos/${note.order.id}`}><Badge>Pedido del {formatDate(note.order.requested_at.slice(0, 10))}</Badge></Link>}
         <span className="flex-1" />
         {pending && !note.order && (
           <Button variant="outline" className="min-h-9" onClick={() => setLinking(true)}><Link2 className="size-4" /> Ligar a un pedido</Button>
         )}
         <Button variant="outline" className="min-h-9" onClick={() => downloadDeliveryNotePdf(note).catch(setError)}><Download className="size-4" /> PDF</Button>
         {pending && (
-          <DeleteButton iconOnly path={`/delivery-notes/${note.id}`} label="Borrar hoja de entrega"
+          <DeleteButton iconOnly onDone={onDeleted} path={`/delivery-notes/${note.id}`} label="Borrar hoja de entrega"
             confirmText={`¿Borrar la hoja de entrega del ${formatDate(note.delivery_date)} de ${note.customer_name}?`} />
         )}
       </div>
       <ErrorMessage error={error} />
       {linking && <LinkOrderDialog note={note} onClose={() => setLinking(false)} />}
     </Card>
+  )
+}
+
+/** One delivery note: where its order leads. */
+export function DeliveryNotePage() {
+  const { id } = useParams()
+  const navigate = useNavigate()
+  const { data: note, isLoading, error } = useDeliveryNote(id)
+  const [invoicing, setInvoicing] = useState(false)
+  return (
+    <>
+      <Link to="/crm/facturas/hojas-entrega" className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:underline"><ArrowLeft className="size-4" /> Hojas de entrega</Link>
+      <PageHeader title="Hoja de entrega" actions={note && !error && note.invoice === null && (
+        <Button onClick={() => setInvoicing(true)}><FileText className="size-4" /> Generar factura</Button>
+      )} />
+      <ErrorMessage error={error} />
+      {isLoading && <Spinner />}
+      {note && !error && <NoteRow note={note} onDeleted={() => navigate('/crm/facturas/hojas-entrega', { replace: true })} />}
+      {note && invoicing && <InvoiceDialog notes={[note]} onClose={() => setInvoicing(false)} />}
+    </>
   )
 }
 

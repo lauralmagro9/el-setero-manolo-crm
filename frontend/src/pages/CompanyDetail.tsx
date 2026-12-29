@@ -8,13 +8,15 @@ import DeleteButton from '@/components/DeleteButton'
 import ContactForm from '@/components/ContactForm'
 import InteractionForm from '@/components/InteractionForm'
 import InteractionHistory from '@/components/InteractionHistory'
+import InvoiceSection from '@/components/InvoiceSection'
+import NewOrderForm from '@/components/NewOrderForm'
 import OrderSection from '@/components/OrderSection'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Modal, Spinner } from '@/components/ui'
 import { confirmReviewed, deleteContact, useApiMutation, useCompany } from '@/lib/hooks'
 import type { Contact } from '@/lib/types'
 import { formatDate, formatDateTime, fullName } from '@/lib/utils'
 
-type Dialog = null | 'company' | 'interaction' | { contact?: Contact }
+type Dialog = null | 'company' | 'interaction' | 'order' | { contact?: Contact }
 
 export default function CompanyDetailPage() {
   const { id } = useParams()
@@ -26,6 +28,8 @@ export default function CompanyDetailPage() {
   if (isLoading) return <Spinner />
   if (error || !company) return <ErrorMessage error={error} />
   const close = () => setDialog(null)
+  // VDA receipts are issued to a person: without a main contact, only a single one is clear enough
+  const mainContact = company.contacts.find((c) => c.is_primary) ?? (company.contacts.length === 1 ? company.contacts[0] : undefined)
 
   return (
     <>
@@ -133,7 +137,8 @@ export default function CompanyDetailPage() {
       <CompanyFacts key={`facts-${company.id}`} companyId={company.id} />
       <CompanyTasks companyId={company.id} />
 
-      <OrderSection key={company.id} companyId={company.id} />
+      <OrderSection key={company.id} companyId={company.id} onNew={() => setDialog('order')} />
+      <InvoiceSection key={`invoices-${company.id}`} companyId={company.id} contactId={mainContact?.id} />
 
       <section>
         <div className="mb-3 flex items-center justify-between">
@@ -144,6 +149,7 @@ export default function CompanyDetailPage() {
       </section>
 
       {dialog === 'company' && <Modal title="Editar empresa" onClose={close}><CompanyForm company={company} onDone={close} /></Modal>}
+      {dialog === 'order' && <Modal title="Nuevo pedido" onClose={close}><NewOrderForm initial={{ company_id: company.id }} onDone={close} /></Modal>}
       {dialog === 'interaction' && <Modal title="Nueva interacción" onClose={close}><InteractionForm companyId={company.id} onDone={close} /></Modal>}
       {dialog && typeof dialog === 'object' && (
         <Modal title={dialog.contact ? 'Editar contacto' : 'Nuevo contacto'} onClose={close}>

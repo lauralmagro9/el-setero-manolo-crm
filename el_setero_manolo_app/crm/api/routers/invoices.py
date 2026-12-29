@@ -1,6 +1,7 @@
 """Endpoints of invoices."""
 
 import uuid
+from datetime import date
 
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.orm import Session
@@ -34,6 +35,9 @@ def list_invoices(
     email_status: e.EmailStatus | None = None,
     company_id: uuid.UUID | None = None,
     search: str | None = None,
+    payment: e.PaymentFilter | None = None,
+    issued_from: date | None = None,
+    issued_to: date | None = None,
     convertible: bool = False,
     include_superseded: bool = False,
     paging: PageParams = Depends(),
@@ -43,7 +47,7 @@ def list_invoices(
     still without REAGP receipt; `include_superseded` also the ones another document replaced."""
     items, total = svc.list_invoices(
         db, invoice_type=invoice_type, email_status=email_status, company_id=company_id,
-        search=search, convertible=convertible, include_superseded=include_superseded,
+        search=search, payment=payment, issued_from=issued_from, issued_to=issued_to, convertible=convertible, include_superseded=include_superseded,
         page=paging.page, page_size=paging.page_size,
     )
     return s.Page(items=[svc.to_out(i) for i in items], total=total, page=paging.page, page_size=paging.page_size)
@@ -59,9 +63,9 @@ def create_invoice(
 
 
 @router.get("/receivables", response_model=s.ReceivablesOut)
-def receivables(db: Session = Depends(get_db)):
-    """What is still to collect, grouped by days overdue and document by document."""
-    return payments_svc.receivables(db)
+def receivables(company_id: uuid.UUID | None = None, db: Session = Depends(get_db)):
+    """What is still to collect, grouped by days overdue and document by document (optionally of one company)."""
+    return payments_svc.receivables(db, company_id=company_id)
 
 
 @router.get("/fiscal-alerts", response_model=list[s.FiscalChangeAlert])

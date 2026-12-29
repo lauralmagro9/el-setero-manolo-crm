@@ -13,10 +13,11 @@ import { Badge, Button, Card, ErrorMessage, Modal, Spinner } from './ui'
 
 const TONE = { info: 'neutral', aviso: 'yellow', critico: 'red' } as const
 
-/** Where an alert leads: the note to review or the company suggested first. */
+/** Where an alert leads: the invoice, order or note it is about or, without them, the company. */
 function alertLink(alert: Alert): string | null {
-  if (alert.order_id) return '/crm/pedidos'
-  if (alert.interaction_id) return '/crm/interacciones'
+  if (alert.data?.invoice_id) return `/crm/facturas/${alert.data.invoice_id}`
+  if (alert.order_id) return `/crm/pedidos/${alert.order_id}`
+  if (alert.interaction_id) return `/crm/interacciones/${alert.interaction_id}`
   if (alert.company_id) return `/crm/empresas/${alert.company_id}`
   return null
 }

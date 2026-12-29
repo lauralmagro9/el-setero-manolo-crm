@@ -301,6 +301,7 @@ export interface Receivable {
   invoice_number: string | null
   customer_name: string | null
   company_id: string | null
+  contact: ContactRef | null // who took a receipt to an individual
   issue_date: string | null
   due_date: string | null
   days_overdue: number // 0 when not due yet
@@ -553,6 +554,7 @@ export interface Alert {
     draft_id?: string; reason?: string | null
     company_name?: string | null; contact_id?: string | null; contact_name?: string | null
     question?: string; options?: string[]
+    invoice_id?: string // overdue payments
   } | null
   read_at: string | null
   created_at: string
@@ -582,6 +584,14 @@ export interface OrderItem {
   unit: string
   notes: string | null
   agreed_unit_price_after_tax: string | null
+}
+
+/** Latest price agreed with a customer for a product. */
+export interface LastPrice {
+  product_id: string
+  unit: string
+  agreed_unit_price_after_tax: string
+  requested_at: string
 }
 
 export interface Order {

@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import Select, or_, select
 from sqlalchemy.orm import Session
 
 from ... import enums as e
@@ -125,6 +125,29 @@ def _bucket_labels(limits: list[int]) -> list[str]:
     return labels
 
 
+def invoices_of_company(company_id: uuid.UUID) -> Select:
+    """Select the ids of the documents of a company: to its name or, in receipts to an individual, those of
+    its orders and its people (a VDA receipt never names the company, only its order or contact do)."""
+    return (
+        select(m.Invoice.id)
+        .outerjoin(m.Order, m.Order.id == m.Invoice.order_id)
+        .outerjoin(m.Contact, m.Contact.id == m.Order.contact_id)
+        .where(or_(m.Invoice.company_id == company_id, m.Invoice.company_id.is_(None) & or_(
+            m.Order.company_id == company_id, m.Contact.company_id == company_id)))
+    )
+
+
+def invoices_by_payment(payment: e.PaymentFilter, today: date | None = None) -> Select:
+    """Select the ids of the documents that are paid, still to collect or overdue."""
+    query = select(InvoiceBalance.invoice_id)
+    if payment == e.PaymentFilter.PAID:
+        return query.where(InvoiceBalance.status == PAID_STATUS)
+    query = query.where(InvoiceBalance.stored_status == COLLECTABLE, InvoiceBalance.outstanding_amount > 0)
+    if payment == e.PaymentFilter.OVERDUE:
+        query = query.where(InvoiceBalance.due_date < (today or date.today()))
+    return query
+
+
 def overdue_balances(session: Session, today: date) -> list[InvoiceBalance]:
     """Issued documents past their due date with something still to collect."""
     return list(session.scalars(
@@ -135,18 +158,23 @@ def overdue_balances(session: Session, today: date) -> list[InvoiceBalance]:
     ))
 
 
-def receivables(session: Session, today: date | None = None) -> s.ReceivablesOut:
-    """What is still to collect, grouped by days overdue ([invoicing.payments] aging_buckets)."""
+def receivables(session: Session, today: date | None = None, company_id: uuid.UUID | None = None) -> s.ReceivablesOut:
+    """What is still to collect (from one company or from all), grouped by days overdue ([invoicing.payments] aging_buckets)."""
     today = today or date.today()
     limits = sorted(settings.invoicing.payments.aging_buckets)
     labels = _bucket_labels(limits)
     totals = [Decimal("0")] * len(labels)
     counts = [0] * len(labels)
-    rows = session.scalars(
-        select(InvoiceBalance).where(
-            InvoiceBalance.stored_status == COLLECTABLE, InvoiceBalance.outstanding_amount > 0,
-        )
-    ).all()
+    query = select(InvoiceBalance).where(
+        InvoiceBalance.stored_status == COLLECTABLE, InvoiceBalance.outstanding_amount > 0,
+    )
+    if company_id:
+        query = query.where(InvoiceBalance.invoice_id.in_(invoices_of_company(company_id)))
+    rows = session.scalars(query).all()
+    contacts = {order_id: contact for order_id, contact in session.execute(
+        select(m.Order.id, m.Contact).join(m.Contact, m.Contact.id == m.Order.contact_id)
+        .where(m.Order.id.in_([row.order_id for row in rows if row.company_id is None and row.order_id]))
+    ).unique()}
     items = []
     for row in rows:
         days = max(0, (today - row.due_date).days) if row.due_date else 0
@@ -155,7 +183,8 @@ def receivables(session: Session, today: date | None = None) -> s.ReceivablesOut
         counts[index] += 1
         items.append(s.ReceivableOut(
             id=row.invoice_id, invoice_number=row.invoice_number, customer_name=row.customer_name,
-            company_id=row.company_id, issue_date=row.issue_date, due_date=row.due_date,
+            company_id=row.company_id, contact=contacts.get(row.order_id) if row.company_id is None else None,
+            issue_date=row.issue_date, due_date=row.due_date,
             days_overdue=days, outstanding=row.outstanding_amount,
         ))
     items.sort(key=lambda i: (-i.days_overdue, i.due_date or today))

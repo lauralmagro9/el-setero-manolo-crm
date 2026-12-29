@@ -606,6 +606,9 @@ def list_invoices(
     email_status: e.EmailStatus | None = None,
     company_id: uuid.UUID | None = None,
     search: str | None = None,
+    payment: e.PaymentFilter | None = None,
+    issued_from: date | None = None,
+    issued_to: date | None = None,
     convertible: bool = False,
     include_superseded: bool = False,
     page: int = 1,
@@ -615,7 +618,8 @@ def list_invoices(
 
     Only final documents (issued or voided) are listed unless `include_superseded`: the ones another
     document replaced are in that document's history. A search that matches a replaced document
-    (e.g. the number of an old ticket) finds the document that replaces it today.
+    (e.g. the number of an old ticket) finds the document that replaces it today. `company_id` includes
+    the receipts to an individual of its orders and people; `issued_from` / `issued_to` are both included.
     """
     query = select(m.Invoice).order_by(m.Invoice.issue_date.desc(), m.Invoice.created_at.desc(), m.Invoice.id)
     if not include_superseded:
@@ -630,7 +634,13 @@ def list_invoices(
     if email_status:
         query = query.where(m.Invoice.email_status == email_status)
     if company_id:
-        query = query.where(m.Invoice.company_id == company_id)
+        query = query.where(m.Invoice.id.in_(payments_svc.invoices_of_company(company_id)))
+    if payment:
+        query = query.where(m.Invoice.id.in_(payments_svc.invoices_by_payment(payment)))
+    if issued_from:
+        query = query.where(m.Invoice.issue_date >= issued_from)
+    if issued_to:
+        query = query.where(m.Invoice.issue_date <= issued_to)
     if search:
         matches = session.scalars(select(m.Invoice).where(matches_search(
             search, m.Invoice.invoice_number, m.Invoice.traceability_number, m.Invoice.customer_name,

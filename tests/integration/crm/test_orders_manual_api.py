@@ -1,12 +1,14 @@
 """Tests for creating orders by hand."""
 
+from datetime import datetime
+
 from sqlalchemy import select
 
 from el_setero_manolo_app import enums as e
 from el_setero_manolo_app import models as m
 from el_setero_manolo_app.crm.services import alerts as alerts_svc
 
-from tests.utils.factories import make_company, make_order, make_product
+from tests.utils.factories import make_company, make_contact, make_order, make_product
 from tests.utils.invoice_api import BILLING, deliver, issue_invoice, order_line, void
 
 
@@ -35,6 +37,35 @@ class TestCreateOrder:
     def test_2_lines_are_mandatory(self, client):
         """An order without lines is refused."""
         assert client.post("/api/orders", json={"items": []}).status_code == 422
+
+
+class TestLastPrices:
+    """Tests for GET /api/orders/last-prices."""
+
+    def test_0_latest_agreed_price_of_the_customer(self, client, session):
+        """The newest agreed price of each product; cancelled, unpriced and other customers' orders do not count."""
+        company, other = make_company(session, "Bar Sol"), make_company(session, "Bar Luna")
+        contact, product = make_contact(session, company), make_product(session)
+
+        def order(customer, price, day, **fields):
+            taken = make_order(session, customer, product, **fields)
+            taken.requested_at = datetime(2026, 11, day)
+            taken.items[0].agreed_unit_price_after_tax = price
+            session.commit()
+            return taken
+
+        order(company, 18, 1)
+        last = order(company, 20, 2)
+        order(company, 25, 3, status="Cancelado")
+        order(company, None, 4)
+        order(other, 30, 5)
+        prices = lambda **p: [float(x["agreed_unit_price_after_tax"]) for x in client.get("/api/orders/last-prices", params=p).json()]
+        assert prices(company_id=str(company.id)) == [20]
+        assert prices(company_id=str(company.id), exclude_order_id=str(last.id)) == [18]
+        assert prices(contact_id=str(contact.id)) == prices() == []
+        last.company_id, last.contact_id = None, contact.id
+        session.commit()
+        assert prices(company_id=str(company.id)) == prices(contact_id=str(contact.id)) == [20]
 
 
 class TestDeleteOrder:

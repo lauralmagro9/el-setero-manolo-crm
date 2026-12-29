@@ -1,19 +1,22 @@
 import { useState } from 'react'
-import { createOrder, useApiMutation } from '@/lib/hooks'
+import { createOrder, useApiMutation, useLastPrices } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import ContactPicker from './ContactPicker'
 import { CompanySelect, ContactSelect } from './CustomerSelect'
 import ItemsEditor, { itemsAreComplete, type EditableItem } from './ItemsEditor'
 import { Button, ErrorMessage, Field, Input, Textarea } from './ui'
 
-/** Take a new order by hand, for a company or a private customer. */
-export default function NewOrderForm({ onDone }: { onDone: () => void }) {
-  const [individual, setIndividual] = useState(false)
-  const [company, setCompany] = useState('')
-  const [contact, setContact] = useState('')
+/** Take a new order by hand, for a company or a private customer; `initial` fills in the customer and the lines. */
+export default function NewOrderForm({ initial, onDone }: {
+  initial?: { company_id: string | null; contact_id?: string | null; items?: EditableItem[] }; onDone: () => void
+}) {
+  const [individual, setIndividual] = useState(!!initial && !initial.company_id)
+  const [company, setCompany] = useState(initial?.company_id ?? '')
+  const [contact, setContact] = useState(initial?.contact_id ?? '')
   const [delivery, setDelivery] = useState('')
   const [notes, setNotes] = useState('')
-  const [items, setItems] = useState<EditableItem[]>([{ product_id: '', quantity: '', unit: 'kg' }])
+  const [items, setItems] = useState<EditableItem[]>(initial?.items?.length ? initial.items : [{ product_id: '', quantity: '', unit: 'kg' }])
+  const lastPrices = useLastPrices({ company_id: company || undefined, contact_id: company ? undefined : contact || undefined }).data
 
   const mutation = useApiMutation(() => createOrder({
     company_id: individual ? null : company, contact_id: contact || null,
@@ -46,7 +49,7 @@ export default function NewOrderForm({ onDone }: { onDone: () => void }) {
         </>
       )}
       <form onSubmit={(e) => { e.preventDefault(); mutation.mutate(undefined, { onSuccess: onDone }) }} className="flex flex-col gap-4">
-        <ItemsEditor items={items} onChange={setItems} withPrice />
+        <ItemsEditor items={items} onChange={setItems} withPrice lastPrices={lastPrices} />
         <Field label="Fecha de entrega"><Input type="date" value={delivery} onChange={(e) => setDelivery(e.target.value)} /></Field>
         <Field label="Notas"><Textarea value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
         <ErrorMessage error={mutation.error} />

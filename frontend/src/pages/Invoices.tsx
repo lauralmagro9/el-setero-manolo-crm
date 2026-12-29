@@ -1,12 +1,13 @@
-import { Download, Plus, Search, Truck, Wallet } from 'lucide-react'
+import { Download, Plus, Search, Truck, Wallet, X } from 'lucide-react'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import ContactPicker from '@/components/ContactPicker'
 import EmailStatusSelect from '@/components/EmailStatusSelect'
+import Pagination from '@/components/Pagination'
 import { FiscalChangedBadge, STATUS_TONE } from '@/components/InvoiceBadges'
-import { Badge, Button, Card, EmptyState, ErrorMessage, Input, Modal, PageHeader, Select, Spinner, StatusSelect } from '@/components/ui'
+import { Badge, Button, Card, EmptyState, ErrorMessage, Field, Input, Modal, PageHeader, Select, Spinner, StatusSelect } from '@/components/ui'
 import {
-  downloadInvoicePdf, downloadTraceabilityPdf, setInvoiceContact, setInvoicePaid, useApiMutation, useInvoiceConfig,
+  downloadInvoicePdf, downloadTraceabilityPdf, setInvoiceContact, setInvoicePaid, useApiMutation, useDebounced, useInvoiceConfig,
   useInvoices,
 } from '@/lib/hooks'
 import { INVOICE_STATUS_LABELS, type Invoice, type InvoiceRef } from '@/lib/types'
@@ -83,6 +84,7 @@ function Row({ invoice, asRow = false }: { invoice: Invoice; asRow?: boolean }) 
       )}
     </>
   )
+  const amount = invoice.totals && <span className={invoice.status === 'anulada' ? 'text-muted line-through' : 'font-semibold'}>{formatMoney(invoice.totals.total)}</span>
   const emailStatus = <EmailStatusSelect invoice={invoice} />
   // A rectification by differences is collected on the document it rectifies
   const paidStatus = invoice.rectification_type === 'diferencias' && invoice.rectified_invoice ? (
@@ -125,6 +127,7 @@ function Row({ invoice, asRow = false }: { invoice: Invoice; asRow?: boolean }) 
         <td className="p-3">{date}</td>
         <td className="p-3">{customer}{receiptContact}</td>
         <td className="p-3"><div className="flex flex-col items-start gap-1">{kind}</div></td>
+        <td className="p-3 text-right whitespace-nowrap">{amount}</td>
         <td className="p-3">{emailStatus}</td>
         <td className="p-3">{paidStatus}</td>
         <td className="p-3">
@@ -137,7 +140,10 @@ function Row({ invoice, asRow = false }: { invoice: Invoice; asRow?: boolean }) 
 
   return (
     <Card className="flex flex-col gap-2">
-      <span className="font-semibold"><Link to={`/crm/facturas/${invoice.id}`} className={linkStyle}>{invoice.invoice_number}</Link></span>
+      <div className="flex items-center justify-between gap-2">
+        <Link to={`/crm/facturas/${invoice.id}`} className={`font-semibold ${linkStyle}`}>{invoice.invoice_number}</Link>
+        {amount}
+      </div>
       <p className="text-sm">{customer} <span className="text-muted">· {date}</span></p>
       {receiptContact}
       <div className="flex flex-wrap items-center gap-2">
@@ -153,10 +159,22 @@ function Row({ invoice, asRow = false }: { invoice: Invoice; asRow?: boolean }) 
 }
 
 export default function InvoicesPage() {
-  const [filters, setFilters] = useState({ search: '', email_status: '', convertible: '', page: 1 })
-  const { data, isLoading, error } = useInvoices(filters)
+  // In the address, so going back from an invoice keeps them
+  const [params, setParams] = useSearchParams()
+  const get = (key: string) => params.get(key) ?? ''
+  const page = Number(params.get('page') ?? 1)
+  const { data, isLoading, error } = useInvoices({
+    search: useDebounced(get('search')), payment: get('payment'), email_status: get('email_status'), convertible: get('convertible'),
+    issued_from: get('issued_from'), issued_to: get('issued_to'), page,
+  })
   const config = useInvoiceConfig()
-  const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1
+  const filtered = [...params.keys()].some((key) => key !== 'page')
+  const set = (key: string, value: string) => setParams((current) => {
+    const next = new URLSearchParams(current)
+    if (value) next.set(key, value); else next.delete(key)
+    if (key !== 'page') next.delete('page')
+    return next
+  }, { replace: true })
 
   return (
     <>
@@ -169,25 +187,35 @@ export default function InvoicesPage() {
           <Link to="/crm/facturas/nueva"><Button><Plus className="size-4" /> Nueva factura</Button></Link>
         </div>
       )} />
-      <div className="mb-4 grid gap-2 sm:grid-cols-3">
+      <div className="mb-4 grid items-end gap-2 sm:grid-cols-2 lg:grid-cols-3">
         <div className="relative">
           <Search className="absolute top-3.5 left-3 size-4 text-muted" />
-          <Input className="pl-9" placeholder="Buscar número o cliente…" value={filters.search}
-            onChange={(e) => setFilters({ ...filters, search: e.target.value, page: 1 })} />
+          <Input className="pl-9" placeholder="Buscar número o cliente…" value={get('search')} onChange={(e) => set('search', e.target.value)} />
         </div>
-        <Select aria-label="Estado del envío" value={filters.email_status} onChange={(e) => setFilters({ ...filters, email_status: e.target.value, page: 1 })}>
+        <Select aria-label="Pago" value={get('payment')} onChange={(e) => set('payment', e.target.value)}>
+          <option value="">Pagadas y pendientes</option>
+          <option value="pending">Pendientes de pago</option>
+          <option value="overdue">Vencidas</option>
+          <option value="paid">Pagadas</option>
+        </Select>
+        <Select aria-label="Estado del envío" value={get('email_status')} onChange={(e) => set('email_status', e.target.value)}>
           <option value="">Cualquier estado de envío</option>
           <option value="pending">Pendiente de envío</option>
           <option value="sent">Enviada</option>
           <option value="failed">Error de envío</option>
         </Select>
-        <Select aria-label="Documentos" value={filters.convertible} onChange={(e) => setFilters({ ...filters, convertible: e.target.value, page: 1 })}>
+        <Select aria-label="Documentos" value={get('convertible')} onChange={(e) => set('convertible', e.target.value)}>
           <option value="">Todos los documentos</option>
           <option value="true">Trazabilidad sin Recibo REAGP</option>
         </Select>
+        <Field label="Emitida desde"><Input type="date" value={get('issued_from')} onChange={(e) => set('issued_from', e.target.value)} /></Field>
+        <Field label="Emitida hasta"><Input type="date" value={get('issued_to')} onChange={(e) => set('issued_to', e.target.value)} /></Field>
       </div>
+      {filtered && (
+        <Button variant="ghost" className="mb-4 min-h-9" onClick={() => setParams({}, { replace: true })}><X className="size-4" /> Quitar filtros</Button>
+      )}
       <ErrorMessage error={error} />
-      {isLoading ? <Spinner /> : data?.items.length === 0 ? <EmptyState>Todavía no hay facturas.</EmptyState> : (
+      {isLoading ? <Spinner /> : data?.items.length === 0 ? <EmptyState>{filtered ? 'No hay facturas con estos filtros.' : 'Todavía no hay facturas.'}</EmptyState> : (
         <>
           {/* Desktop: table */}
           <div className="hidden overflow-x-auto rounded-xl border border-border bg-card md:block">
@@ -195,6 +223,7 @@ export default function InvoicesPage() {
               <thead className="bg-primary-soft text-muted">
                 <tr>
                   <th className="p-3">Número</th><th className="p-3">Fecha</th><th className="p-3">Cliente</th><th className="p-3">Tipo</th>
+                  <th className="p-3 text-right">Importe</th>
                   <th className="p-3">Envío</th><th className="p-3">Pago</th>
                   <th className="p-3 text-right">Acciones</th>
                 </tr>
@@ -206,13 +235,7 @@ export default function InvoicesPage() {
           <div className="flex flex-col gap-3 md:hidden">{data?.items.map((i) => <Row key={i.id} invoice={i} />)}</div>
         </>
       )}
-      {data && data.total > data.page_size && (
-        <div className="mt-4 flex items-center justify-end gap-2 text-sm">
-          <Button variant="outline" disabled={filters.page <= 1} onClick={() => setFilters({ ...filters, page: filters.page - 1 })}>Anterior</Button>
-          <span>{filters.page} / {pages}</span>
-          <Button variant="outline" disabled={filters.page >= pages} onClick={() => setFilters({ ...filters, page: filters.page + 1 })}>Siguiente</Button>
-        </div>
-      )}
+      <Pagination data={data} page={page} onChange={(next) => set('page', String(next))} />
     </>
   )
 }

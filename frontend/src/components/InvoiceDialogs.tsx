@@ -293,7 +293,7 @@ export function PaymentsDialog({ invoice, onClose }: { invoice: Invoice; onClose
         <ErrorMessage error={add.error ?? remove.error} />
         {collectable && (
           <Button loading={add.isPending} disabled={!(Number(amount.replace(',', '.')) > 0)}
-            onClick={() => add.mutate(undefined, { onSuccess: (saved) => setAmount(saved.outstanding_amount) })}>
+            onClick={() => add.mutate(undefined, { onSuccess: (saved) => (Number(saved.outstanding_amount) > 0 ? setAmount(saved.outstanding_amount) : onClose()) })}>
             Registrar cobro
           </Button>
         )}

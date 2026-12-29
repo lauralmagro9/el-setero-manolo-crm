@@ -14,7 +14,7 @@ const statusTone = { pendiente: 'yellow', procesando: 'yellow', procesada: 'gree
 const statusLabel = { pendiente: 'pendiente', procesando: 'procesando', procesada: 'procesada', requiere_respuesta: 'espera tu respuesta', error: 'error' } as const
 
 /** One interaction: header, summary/transcript and, for unassigned notes, a company picker. */
-export default function InteractionItem({ item, showCompany = true }: { item: Interaction; showCompany?: boolean }) {
+export default function InteractionItem({ item, showCompany = true, onDeleted }: { item: Interaction; showCompany?: boolean; onDeleted?: () => void }) {
   const [companyId, setCompanyId] = useState('')
   const [editing, setEditing] = useState(false)
   const assign = useApiMutation(() => saveInteraction(item.id, { company_id: companyId }))
@@ -61,7 +61,7 @@ export default function InteractionItem({ item, showCompany = true }: { item: In
         <p className="text-xs text-muted">{item.created_by && `Por ${item.created_by}`}</p>
         <div className="flex items-center gap-1">
           <Button variant="outline" className="min-h-9" onClick={() => setEditing(true)}><Pencil className="size-4" /> Editar</Button>
-          <DeleteButton iconOnly path={`/interactions/${item.id}`} label="Borrar interacción"
+          <DeleteButton iconOnly onDone={onDeleted} path={`/interactions/${item.id}`} label="Borrar interacción"
             confirmText="¿Borrar esta interacción? Dejará de verse en la aplicación." />
         </div>
       </div>

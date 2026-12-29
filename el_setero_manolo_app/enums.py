@@ -162,6 +162,14 @@ class BuyerType(StrEnum):
     COMPANY = "empresa"
 
 
+class PaymentFilter(StrEnum):
+    """Payment state a list of invoices can be filtered by."""
+
+    PENDING = "pending"  # something still to collect, overdue or not
+    OVERDUE = "overdue"
+    PAID = "paid"
+
+
 class EmailStatus(StrEnum):
     """Whether the invoice PDF has been emailed."""
 

@@ -45,6 +45,15 @@ def create_order(data: s.OrderCreate, db: Session = Depends(get_db)):
     return svc.to_out(db, [order])[0]
 
 
+@router.get("/last-prices", response_model=list[s.LastPriceOut])
+def last_prices(
+    company_id: uuid.UUID | None = None, contact_id: uuid.UUID | None = None,
+    exclude_order_id: uuid.UUID | None = None, db: Session = Depends(get_db),
+):
+    """Latest price agreed for each product with a company or a private customer."""
+    return svc.last_prices(db, company_id=company_id, contact_id=contact_id, exclude_order_id=exclude_order_id)
+
+
 @router.get("/{order_id}", response_model=s.OrderOut)
 def get_order(order_id: uuid.UUID, db: Session = Depends(get_db)):
     """Return one order."""

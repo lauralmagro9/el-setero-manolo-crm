@@ -12,11 +12,12 @@ import ContactsPage from './pages/Contacts'
 import DashboardPage from './pages/Dashboard'
 import DraftArticlesPage from './pages/DraftArticles'
 import HomePage from './pages/Home'
+import InteractionDetailPage from '@/pages/InteractionDetail'
 import InteractionsPage from './pages/Interactions'
 import InvoicesPage from './pages/Invoices'
 import NewInvoicePage from './pages/NewInvoice'
 import InvoiceDetailPage from './pages/InvoiceDetail'
-import DeliveryNotesPage from './pages/DeliveryNotes'
+import DeliveryNotesPage, { DeliveryNotePage } from './pages/DeliveryNotes'
 import ReceivablesPage from './pages/Receivables'
 import AnalyticsPage from './pages/Analytics'
 import LoginPage from './pages/Login'
@@ -24,6 +25,7 @@ import NewArticlePage from './pages/NewArticle'
 import NotesPage from './pages/Notes'
 import OldNotesPage from './pages/OldNotes'
 import PublishedArticlesPage from './pages/PublishedArticles'
+import OrderDetailPage from '@/pages/OrderDetail'
 import OrdersPage from './pages/Orders'
 import PipelinePage from './pages/Pipeline'
 import ProductsPage from './pages/Products'
@@ -53,13 +55,16 @@ export default function App() {
         <Route path="contactos" element={<ContactsPage />} />
         <Route path="contactos/:id" element={<ContactDetailPage />} />
         <Route path="interacciones" element={<InteractionsPage />} />
+        <Route path="interacciones/:id" element={<InteractionDetailPage />} />
         <Route path="facturas" element={<InvoicesPage />} />
         <Route path="facturas/nueva" element={<NewInvoicePage />} />
         <Route path="facturas/hojas-entrega" element={<DeliveryNotesPage />} />
+        <Route path="facturas/hojas-entrega/:id" element={<DeliveryNotePage />} />
         <Route path="facturas/:id" element={<InvoiceDetailPage />} />
         <Route path="cobros" element={<ReceivablesPage />} />
         <Route path="analisis" element={<AnalyticsPage />} />
         <Route path="pedidos" element={<OrdersPage />} />
+        <Route path="pedidos/:id" element={<OrderDetailPage />} />
         <Route path="alertas" element={<AlertsPage />} />
         <Route path="productos" element={<ProductsPage />} />
         <Route path="grabar" element={<RecordPage />} />
