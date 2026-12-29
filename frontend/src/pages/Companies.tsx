@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import CompanyForm from '@/components/CompanyForm'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Input, Modal, PageHeader, Select, Spinner } from '@/components/ui'
-import { useCompanies } from '@/lib/hooks'
+import { useCompanies, useDebounced } from '@/lib/hooks'
 import { COMPANY_TYPES, CUSTOMER_STATUSES, ROLES, type Company } from '@/lib/types'
 import { fullName } from '@/lib/utils'
 
@@ -15,7 +15,7 @@ export default function CompaniesPage() {
     search: params.get('search') ?? '', role: params.get('role') ?? '', type: params.get('type') ?? '',
     customer_status: params.get('customer_status') ?? '', page: Number(params.get('page') ?? 1),
   }
-  const { data, isLoading, error } = useCompanies({ ...filters, page_size: 20 })
+  const { data, isLoading, error } = useCompanies({ ...filters, search: useDebounced(filters.search), page_size: 20 })
 
   const set = (key: string, value: string) => {
     const next = new URLSearchParams(params)

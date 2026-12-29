@@ -1,8 +1,10 @@
 import { Plus } from 'lucide-react'
-import { useState } from 'react'
-import ContactForm from './ContactForm'
+import { lazy, Suspense, useState } from 'react'
 import { ContactSelect } from './CustomerSelect'
-import { Button, Modal } from './ui'
+import { Button, Modal, Spinner } from './ui'
+
+// Only downloaded when a contact is created: it brings the form libraries, which most screens do not need
+const ContactForm = lazy(() => import('./ContactForm'))
 
 /** Choose the contact of a receipt to an individual, or create it on the spot. */
 export default function ContactPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
@@ -15,7 +17,7 @@ export default function ContactPicker({ value, onChange }: { value: string; onCh
       </Button>
       {creating && (
         <Modal title="Nuevo contacto" onClose={() => setCreating(false)}>
-          <ContactForm onDone={(saved) => { if (saved) onChange(saved.id); setCreating(false) }} />
+          <Suspense fallback={<Spinner />}><ContactForm onDone={(saved) => { if (saved) onChange(saved.id); setCreating(false) }} /></Suspense>
         </Modal>
       )}
     </div>

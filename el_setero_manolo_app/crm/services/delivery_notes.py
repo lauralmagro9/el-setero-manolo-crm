@@ -101,7 +101,9 @@ def list_delivery_notes(
     page: int = 1, page_size: int = 25,
 ):
     """Return (delivery notes, total), newest first; `pending` keeps those not invoiced yet (False: the invoiced ones)."""
-    query = select(m.DeliveryNote).options(selectinload(m.DeliveryNote.order)).order_by(
+    query = select(m.DeliveryNote).options(
+        selectinload(m.DeliveryNote.order), selectinload(m.DeliveryNote.items), selectinload(m.DeliveryNote.invoice),
+    ).order_by(
         m.DeliveryNote.delivery_date.desc(), m.DeliveryNote.created_at.desc(), m.DeliveryNote.id
     )
     if company_id:

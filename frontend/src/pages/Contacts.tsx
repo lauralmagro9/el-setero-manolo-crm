@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import ContactForm from '@/components/ContactForm'
 import { Badge, Button, Card, EmptyState, ErrorMessage, Input, Modal, PageHeader, Spinner } from '@/components/ui'
-import { useContacts } from '@/lib/hooks'
+import { useContacts, useDebounced } from '@/lib/hooks'
 import type { Contact, ContactSection } from '@/lib/types'
 import { fullName } from '@/lib/utils'
 
@@ -110,6 +110,7 @@ function Section({ section, title, search, onEdit }: {
 
 export default function ContactsPage() {
   const [search, setSearch] = useState('')
+  const debounced = useDebounced(search)
   const [dialog, setDialog] = useState<null | { contact?: Contact }>(null)
 
   return (
@@ -120,7 +121,7 @@ export default function ContactsPage() {
         <Input className="pl-9" placeholder="Buscar nombre, teléfono, correo…" value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
       {SECTIONS.map((s) => (
-        <Section key={s.key} section={s.key} title={s.title} search={search} onEdit={(contact) => setDialog({ contact })} />
+        <Section key={s.key} section={s.key} title={s.title} search={debounced} onEdit={(contact) => setDialog({ contact })} />
       ))}
       {dialog && (
         <Modal title={dialog.contact ? 'Editar contacto' : 'Nuevo contacto'} onClose={() => setDialog(null)}>

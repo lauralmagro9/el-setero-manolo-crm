@@ -7,7 +7,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import or_, select, text
-from sqlalchemy.orm import Session, object_session
+from sqlalchemy.orm import Session, object_session, selectinload
 
 from ... import enums as e
 from ... import models as m
@@ -220,6 +220,16 @@ def suggested_company(invoice: m.Invoice) -> m.Company | None:
     if contact is not None and contact.company is not None:
         return contact.company
     return invoice.order.company
+
+
+def to_out_list(session: Session, invoices: list[m.Invoice]) -> list[s.InvoiceOut]:
+    """Build the API representation of several invoices, reading all their balances at once."""
+    ids = {i.id for i in invoices} | {i.rectified_invoice_id for i in invoices if i.rectified_invoice_id}
+    # `to_out` finds them in the session, which only remembers them while this list is alive
+    balances = session.scalars(select(InvoiceBalance).where(InvoiceBalance.invoice_id.in_(ids))).all()
+    result = [to_out(invoice) for invoice in invoices]
+    del balances
+    return result
 
 
 def to_out(invoice: m.Invoice, with_history: bool = False) -> s.InvoiceOut:
@@ -599,6 +609,19 @@ def get_invoice(session: Session, invoice_id: uuid.UUID) -> m.Invoice:
     return invoice
 
 
+def _list_loads() -> list:
+    """What `to_out` reads of each invoice, loaded for the whole page instead of invoice by invoice."""
+    invoice = m.Invoice
+    return [
+        *(selectinload(related) for related in (
+            invoice.items, invoice.payments, invoice.sources, invoice.receipts, invoice.replaces,
+            invoice.replacements, invoice.delivery_notes,
+        )),
+        selectinload(invoice.rectifications).selectinload(invoice.rectifications),
+        selectinload(invoice.rectified_invoice).selectinload(invoice.rectifications),
+    ]
+
+
 def list_invoices(
     session: Session,
     *,
@@ -647,7 +670,7 @@ def list_invoices(
         ))).unique().all()
         found = {current_document(invoice).id for invoice in matches} | {invoice.id for invoice in matches}
         query = query.where(m.Invoice.id.in_(found))
-    return paginate(session, query, page, page_size)
+    return paginate(session, query.options(*_list_loads()), page, page_size)
 
 
 def current_document(invoice: m.Invoice) -> m.Invoice:

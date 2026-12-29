@@ -1,35 +1,39 @@
+import { lazy } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
 import PortalLayout from './components/PortalLayout'
 import { Spinner } from './components/ui'
 import { useAuth } from './lib/auth'
-import AlertsPage from './pages/Alerts'
-import ArticleEditorPage from './pages/ArticleEditor'
-import CompanyDetailPage from './pages/CompanyDetail'
-import CompaniesPage from './pages/Companies'
-import ContactDetailPage from './pages/ContactDetail'
-import ContactsPage from './pages/Contacts'
-import DashboardPage from './pages/Dashboard'
-import DraftArticlesPage from './pages/DraftArticles'
-import HomePage from './pages/Home'
-import InteractionDetailPage from '@/pages/InteractionDetail'
-import InteractionsPage from './pages/Interactions'
-import InvoicesPage from './pages/Invoices'
-import NewInvoicePage from './pages/NewInvoice'
-import InvoiceDetailPage from './pages/InvoiceDetail'
-import DeliveryNotesPage, { DeliveryNotePage } from './pages/DeliveryNotes'
-import ReceivablesPage from './pages/Receivables'
-import AnalyticsPage from './pages/Analytics'
 import LoginPage from './pages/Login'
-import NewArticlePage from './pages/NewArticle'
-import NotesPage from './pages/Notes'
-import OldNotesPage from './pages/OldNotes'
-import PublishedArticlesPage from './pages/PublishedArticles'
-import OrderDetailPage from '@/pages/OrderDetail'
-import OrdersPage from './pages/Orders'
-import PipelinePage from './pages/Pipeline'
-import ProductsPage from './pages/Products'
-import RecordPage from './pages/Record'
+
+// Each screen is downloaded when it is opened
+const AlertsPage = lazy(() => import('./pages/Alerts'))
+const ArticleEditorPage = lazy(() => import('./pages/ArticleEditor'))
+const CompanyDetailPage = lazy(() => import('./pages/CompanyDetail'))
+const CompaniesPage = lazy(() => import('./pages/Companies'))
+const ContactDetailPage = lazy(() => import('./pages/ContactDetail'))
+const ContactsPage = lazy(() => import('./pages/Contacts'))
+const DashboardPage = lazy(() => import('./pages/Dashboard'))
+const DraftArticlesPage = lazy(() => import('./pages/DraftArticles'))
+const HomePage = lazy(() => import('./pages/Home'))
+const InteractionDetailPage = lazy(() => import('./pages/InteractionDetail'))
+const InteractionsPage = lazy(() => import('./pages/Interactions'))
+const InvoicesPage = lazy(() => import('./pages/Invoices'))
+const NewInvoicePage = lazy(() => import('./pages/NewInvoice'))
+const InvoiceDetailPage = lazy(() => import('./pages/InvoiceDetail'))
+const DeliveryNotesPage = lazy(() => import('./pages/DeliveryNotes'))
+const DeliveryNotePage = lazy(() => import('./pages/DeliveryNotes').then((page) => ({ default: page.DeliveryNotePage })))
+const ReceivablesPage = lazy(() => import('./pages/Receivables'))
+const AnalyticsPage = lazy(() => import('./pages/Analytics'))
+const NewArticlePage = lazy(() => import('./pages/NewArticle'))
+const NotesPage = lazy(() => import('./pages/Notes'))
+const OldNotesPage = lazy(() => import('./pages/OldNotes'))
+const PublishedArticlesPage = lazy(() => import('./pages/PublishedArticles'))
+const OrderDetailPage = lazy(() => import('./pages/OrderDetail'))
+const OrdersPage = lazy(() => import('./pages/Orders'))
+const PipelinePage = lazy(() => import('./pages/Pipeline'))
+const ProductsPage = lazy(() => import('./pages/Products'))
+const RecordPage = lazy(() => import('./pages/Record'))
 
 export default function App() {
   const { session, loading } = useAuth()

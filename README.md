@@ -73,6 +73,12 @@ Lists are tables on a computer and cards on a phone. The phone's bottom bar has 
 - One order, note or delivery note has its own page (`/crm/pedidos/{id}`, `/crm/interacciones/{id}`, `/crm/facturas/hojas-entrega/{id}`): alerts and related records link straight to it.
 - **Análisis**: sales, days to collect, conversion, and the kilos sold and on order by product, by customer and by both (`GET /api/analytics`). Sold: valid invoices, delivery notes not yet invoiced and delivered orders without document. On order: orders neither delivered nor documented, dated by their delivery date (the request date when they have none). Each kilo counts once and only lines in kg count.
 
+## Speed
+
+- Each screen is downloaded when it is first opened (`lazy` in `frontend/src/App.tsx`); the service worker then keeps them all on the device. Files under `/assets` have a hash in the name and are cached for good; a missing one is a 404 and the page reloads itself to get the new version (`main.tsx`).
+- Search boxes wait until the user stops typing (`useDebounced`).
+- Lists load what they show for the whole page at once, never record by record (`selectinload` in the `list_*` services, `invoices.to_out_list`). `tests/integration/crm/test_performance.py` fails if the queries grow with the records.
+
 ## Invoicing
 
 Invoices are issued from Facturas → **Nueva factura** (a new order is created with them) or from an existing order with **Crear factura** (Pedidos). An invoice to a company belongs to a single one, and its customer data comes from the company's **billing data** (nombre fiscal, NIF/CIF fiscal and dirección fiscal), so a fruit shop run by a self-employed person is invoiced under the owner's name.

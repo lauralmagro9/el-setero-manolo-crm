@@ -14,6 +14,15 @@ try {
   document.documentElement.classList.toggle('dark', dark)
 } catch { /* storage unavailable: keep the light theme */ }
 
+// After publishing a new version, an app left open asks for screens of the old one that no longer exist:
+// reloading brings the new version (once a minute at most, so a real failure does not reload forever)
+window.addEventListener('vite:preloadError', () => {
+  const last = Number(sessionStorage.getItem('reloaded-at') ?? 0)
+  if (!navigator.onLine || Date.now() - last < 60_000) return
+  sessionStorage.setItem('reloaded-at', String(Date.now()))
+  window.location.reload()
+})
+
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 15_000, retry: 1, refetchOnWindowFocus: false } },
 })

@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '@/lib/auth'
 import { supabase } from '@/lib/supabase'
+import PageLoader from './PageLoader'
 
 function ThemeToggle() {
   const [dark, setDark] = useState(document.documentElement.classList.contains('dark'))
@@ -43,7 +44,7 @@ export default function PortalLayout() {
         </div>
       </header>
       <main className="mx-auto w-full max-w-4xl flex-1 p-4 md:p-8">
-        <Outlet />
+        <PageLoader><Outlet /></PageLoader>
       </main>
     </div>
   )

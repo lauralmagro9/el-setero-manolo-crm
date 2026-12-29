@@ -3,13 +3,13 @@ import { useState } from 'react'
 import InteractionForm from '@/components/InteractionForm'
 import InteractionItem from '@/components/InteractionItem'
 import { Button, EmptyState, ErrorMessage, Input, Modal, PageHeader, Select, Spinner } from '@/components/ui'
-import { useInteractions } from '@/lib/hooks'
+import { useDebounced, useInteractions } from '@/lib/hooks'
 import { INTERACTION_TYPES, PROCESSING_STATUSES } from '@/lib/types'
 
 export default function InteractionsPage() {
   const [filters, setFilters] = useState({ search: '', type: '', processing_status: '', unassigned: false, page: 1 })
   const [creating, setCreating] = useState(false)
-  const { data, isLoading, error } = useInteractions(filters)
+  const { data, isLoading, error } = useInteractions({ ...filters, search: useDebounced(filters.search) })
   const set = (patch: Partial<typeof filters>) => setFilters((f) => ({ ...f, page: 1, ...patch }))
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1
 

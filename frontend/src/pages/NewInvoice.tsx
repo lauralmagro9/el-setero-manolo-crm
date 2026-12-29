@@ -10,7 +10,7 @@ import ContactPicker from '@/components/ContactPicker'
 import { Button, Card, ErrorMessage, Field, Input, Modal, PageHeader, Select, Spinner, Textarea } from '@/components/ui'
 import {
   createDeliveryNote, createInvoice, downloadDeliveryNotePdf, downloadInvoicePdf, downloadTraceabilityPdf, previewInvoice, resendInvoice, useApiMutation,
-  useCompanies, useCompany, useInvoiceConfig, useInvoiceTotals, useProducts,
+  useCompanies, useCompany, useDebounced, useInvoiceConfig, useInvoiceTotals, useProducts,
 } from '@/lib/hooks'
 import {
   BUYER_TYPES, INVOICE_TYPES, type BuyerType, type Company, type DeliveryNote, type DeliveryNotePayload, type Invoice, type InvoicePayload, type InvoiceTotals,
@@ -237,7 +237,7 @@ export default function NewInvoicePage() {
   const [reagp, traceability] = useWatch({ control, name: ['reagp', 'traceability'] })
   const contactId = useWatch({ control, name: 'contact_id' })
   const needsCompany = buyerType === 'empresa'
-  const companies = useCompanies({ search, page_size: 6 })
+  const companies = useCompanies({ search: useDebounced(search), page_size: 6 })
 
   // Live amounts from the server, for the lines that already have a valid quantity and price
   const valid = lines.map((l, index) => ({ index, quantity: String(num(l.quantity || '')), unit_price: String(num(l.unit_price || '')) }))

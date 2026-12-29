@@ -5,7 +5,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ... import enums as e
 from ... import models as m
@@ -54,7 +54,7 @@ def list_orders(
         query = query.where(m.Order.requested_delivery_date >= delivery_from)
     if delivery_to:
         query = query.where(m.Order.requested_delivery_date <= delivery_to)
-    return paginate(session, query, page, page_size)
+    return paginate(session, query.options(selectinload(m.Order.items)), page, page_size)
 
 
 def last_prices(

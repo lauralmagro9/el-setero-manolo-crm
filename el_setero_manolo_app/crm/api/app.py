@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import Engine
@@ -34,16 +35,23 @@ ERROR_STATUS = {
 
 
 class SPAStaticFiles(StaticFiles):
-    """Serve the built frontend; unknown paths return index.html so client-side routes work."""
+    """Serve the built frontend; unknown paths return index.html so client-side routes work.
+
+    Files under /assets carry a hash of their content in the name: browsers keep them forever, and a missing
+    one (of an earlier version) is a 404, never the index. Everything else is checked for changes on each visit.
+    """
 
     async def get_response(self, path: str, scope):
         """Return the file, or index.html when it does not exist."""
+        is_asset = scope["path"].startswith("/assets/")
         try:
-            return await super().get_response(path, scope)
+            response = await super().get_response(path, scope)
         except StarletteHTTPException as exc:
-            if exc.status_code != 404:
+            if exc.status_code != 404 or is_asset:
                 raise
-            return await super().get_response("index.html", scope)
+            response = await super().get_response("index.html", scope)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if is_asset else "no-cache"
+        return response
 
 
 def create_app(engine: Engine | None = None) -> FastAPI:
@@ -52,6 +60,7 @@ def create_app(engine: Engine | None = None) -> FastAPI:
     app = FastAPI(title=settings.api.title)
     app.state.engine = engine or get_engine()
 
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     if settings.api.cors_origins:
         app.add_middleware(
             CORSMiddleware, allow_origins=settings.api.cors_origins,

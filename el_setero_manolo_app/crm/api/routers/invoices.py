@@ -50,7 +50,7 @@ def list_invoices(
         search=search, payment=payment, issued_from=issued_from, issued_to=issued_to, convertible=convertible, include_superseded=include_superseded,
         page=paging.page, page_size=paging.page_size,
     )
-    return s.Page(items=[svc.to_out(i) for i in items], total=total, page=paging.page, page_size=paging.page_size)
+    return s.Page(items=svc.to_out_list(db, items), total=total, page=paging.page, page_size=paging.page_size)
 
 
 @router.post("", response_model=s.InvoiceOut, status_code=status.HTTP_201_CREATED)

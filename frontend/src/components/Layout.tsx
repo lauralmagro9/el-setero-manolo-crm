@@ -9,6 +9,7 @@ import { useUnreadAlertCount } from '@/lib/hooks'
 import { supabase } from '@/lib/supabase'
 import { cn } from '@/lib/utils'
 import GlobalSearch from './GlobalSearch'
+import PageLoader from './PageLoader'
 import { Modal } from './ui'
 
 interface NavItem { to: string; label: string; icon: typeof FileText; end?: boolean }
@@ -165,7 +166,7 @@ export default function Layout() {
           </div>
         </header>
         <main className="mx-auto w-full max-w-6xl flex-1 p-4 pb-28 md:p-8 md:pb-8">
-          <Outlet />
+          <PageLoader><Outlet /></PageLoader>
         </main>
       </div>
 
