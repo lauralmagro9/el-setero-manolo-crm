@@ -150,7 +150,8 @@ export default function Layout() {
         </div>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      {/* On phones nothing may be wider than the screen: the browser would enlarge the page and leave the bottom bar out of view */}
+      <div className="flex min-w-0 flex-1 flex-col max-md:overflow-x-clip">
         <header className="flex items-center justify-between border-b border-border bg-card px-4 py-2 md:hidden">
           <div className="flex items-center gap-1">
             <Link to="/" aria-label="Todas las apps" className="rounded-lg p-2 hover:bg-primary-soft"><ArrowLeft className="size-5" /></Link>

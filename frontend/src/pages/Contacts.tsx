@@ -83,7 +83,7 @@ function Section({ section, title, search, onEdit }: {
           <div className="flex flex-col gap-3 md:hidden">
             {data.items.map((c) => (
               <Card key={c.id} className="flex items-start justify-between gap-2">
-                <div className="flex flex-col gap-1 text-sm">
+                <div className="flex min-w-0 flex-col gap-1 text-sm wrap-anywhere">
                   <p className="font-semibold"><Link to={`/crm/contactos/${c.id}`} className="hover:underline">{name(c)}</Link> {primary(c)}</p>
                   {c.company && <Link to={`/crm/empresas/${c.company.id}`} className="text-primary hover:underline">{c.company.name}</Link>}
                   {c.position && <p className="text-muted">{c.position}</p>}

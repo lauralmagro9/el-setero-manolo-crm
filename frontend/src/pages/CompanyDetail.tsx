@@ -69,7 +69,7 @@ export default function CompanyDetailPage() {
         </Card>
       )}
 
-      <Card className="mb-6 flex flex-col gap-2 text-sm">
+      <Card className="mb-6 flex flex-col gap-2 text-sm wrap-anywhere">
         {company.phone && <a href={`tel:${company.phone}`} className="flex items-center gap-2"><Phone className="size-4" /> {company.phone}</a>}
         {company.email && <a href={`mailto:${company.email}`} className="flex items-center gap-2"><Mail className="size-4" /> {company.email}</a>}
         {(company.address || company.city) && (
@@ -109,7 +109,7 @@ export default function CompanyDetailPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             {company.contacts.map((c) => (
               <Card key={c.id} className="flex items-start justify-between gap-2">
-                <div className="text-sm">
+                <div className="min-w-0 text-sm wrap-anywhere">
                   <p className="font-semibold"><Link to={`/crm/contactos/${c.id}`} className="hover:underline">{fullName(c.first_name, c.last_name)}</Link> {c.is_primary && <Badge tone="yellow">Principal</Badge>}{' '}
                     {c.pending_review && (
                       <button className="align-middle" title="Confirmar contacto" onClick={() => review.mutate({ kind: 'contacts', id: c.id })}>

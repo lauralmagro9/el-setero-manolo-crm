@@ -27,7 +27,7 @@ export default function ContactDetailPage() {
         <h1 className="text-2xl font-bold">{fullName(contact.first_name, contact.last_name)}</h1>
         <Button variant="outline" onClick={() => setEditing(true)}><Pencil className="size-4" /> Editar</Button>
       </div>
-      <Card className="mb-6 flex flex-col gap-2 text-sm">
+      <Card className="mb-6 flex flex-col gap-2 text-sm wrap-anywhere">
         {contact.company
           ? <Link to={`/crm/empresas/${contact.company.id}`} className="text-primary hover:underline">{contact.company.name}</Link>
           : <p className="text-muted">Particular</p>}
