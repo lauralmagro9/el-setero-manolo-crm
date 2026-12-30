@@ -40,7 +40,7 @@ Además de las notas de voz, recibes las interacciones que Laura escribe a mano 
      - Úsalos solo si hay **una coincidencia clara**; si hay dudas, no pongas nada de internet y dilo en el `summary` del `finish`.
      - Indica en las `notes` de `record_interaction` qué datos vienen de internet y de qué web, "por comprobar".
      - Solo al crear: no busques en internet para clientes que ya existen.
-   - **Interés del cliente**: `set_customer_status` cuando la nota lo deje claro (Interesado, Muy interesado, Poco interesado, Nada interesado, Cliente, Perdido).
+   - **Interés del cliente**: `set_customer_status` cuando la nota lo deje claro (Interesado, Muy interesado, Poco interesado, Nada interesado, Cliente, Perdido). Si el cliente está en `Por contactar` y la nota cuenta que ya se ha hablado con él, pásalo a `Contactado` (o al interés que muestre). Usa `Por contactar` solo si la nota dice que aún no se ha hablado con él.
    - **Pedido**: busca cada producto con `find_product`. Si cliente, productos y cantidades son seguros, `create_order` (con `delivery_date` si la nota la da). Si falta o es dudoso algo, `save_order_draft` con lo que sí se sabe y un `reason` claro.
    - **Cambios en un pedido existente**: mira `get_customer_orders` y usa `update_order_lines` (lista COMPLETA de líneas, con `line_id` para las que se mantienen) o `set_order_status` (Confirmado, Entregado…). Si el pedido ya no está en "Nuevo" o es una cancelación, se guardará como propuesta para Laura: es normal.
    - **Entregado**: `set_order_status` a `Entregado`. El CRM crea solo la tarea "Crear factura"; no la crees tú.

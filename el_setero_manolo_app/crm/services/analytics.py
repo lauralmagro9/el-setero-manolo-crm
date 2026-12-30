@@ -16,6 +16,7 @@ from ...config import settings
 
 COUNTED = e.InvoiceStatus.ISSUED.value
 CUSTOMER_REACHED = e.CustomerStatus.CUSTOMER.value
+NOT_CONTACTED = e.CustomerStatus.TO_CONTACT.value
 INDIVIDUALS = "Particulares"  # sales to individuals without a contact
 
 # Documents that count, inside the period (alias b = invoice_balance)
@@ -108,7 +109,10 @@ def _grouped(detail: list[s.KilosRow], *fields: str) -> list[s.KilosRow]:
 
 
 def _conversion(session: Session, params: dict) -> tuple[Decimal | None, Decimal | None]:
-    """Share of the customers that moved in the period that became "Cliente", and their days to do it."""
+    """Share of the customers that moved in the period that became "Cliente", and their days to do it.
+
+    "Por contactar" does not count as a move: the clock starts when somebody talks to them.
+    """
     owner = "COALESCE(h.company_id, h.contact_id)"
     won = session.execute(text(f"""
         SELECT COUNT(DISTINCT {owner}) FROM status_change h
@@ -118,7 +122,8 @@ def _conversion(session: Session, params: dict) -> tuple[Decimal | None, Decimal
     moved = session.execute(text(f"""
         SELECT COUNT(DISTINCT {owner}) FROM status_change h
         WHERE h.deleted_at IS NULL AND h.field = 'customer_status' AND h.changed_at::date BETWEEN :start AND :end
-    """), params).scalar_one()
+          AND h.new_value IS DISTINCT FROM :not_contacted
+    """), {**params, "not_contacted": NOT_CONTACTED}).scalar_one()
     days = session.execute(text(f"""
         SELECT AVG(EXTRACT(EPOCH FROM (won.at - first.at)) / 86400) FROM (
             SELECT {owner} AS who, MIN(h.changed_at) AS at FROM status_change h
@@ -127,9 +132,11 @@ def _conversion(session: Session, params: dict) -> tuple[Decimal | None, Decimal
             GROUP BY 1
         ) won JOIN (
             SELECT {owner} AS who, MIN(h.changed_at) AS at FROM status_change h
-            WHERE h.deleted_at IS NULL AND h.field = 'customer_status' GROUP BY 1
+            WHERE h.deleted_at IS NULL AND h.field = 'customer_status'
+              AND h.new_value IS DISTINCT FROM :not_contacted
+            GROUP BY 1
         ) first ON first.who = won.who
-    """), {**params, "won": CUSTOMER_REACHED}).scalar_one()
+    """), {**params, "won": CUSTOMER_REACHED, "not_contacted": NOT_CONTACTED}).scalar_one()
     avg_days = None if days is None else Decimal(days).quantize(Decimal("0.1"))
     return _ratio(won, moved), avg_days
 

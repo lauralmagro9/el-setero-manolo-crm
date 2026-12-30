@@ -292,6 +292,14 @@ class TestPipeline:
         assert cards == {("empresa", "Cliente sin estado", "Contactado"), ("empresa", "Lead", "Contactado"),
                          ("particular", "Lola", "Interesado")}
 
+    def test_0b_companies_to_contact(self, client, session):
+        """A company nobody has talked to yet keeps its own status in the pipeline, the list and the dashboard."""
+        created = client.post("/api/companies", json={**NEW_COMPANY, "customer_status": "Por contactar"})
+        assert created.status_code == 201, created.text
+        assert [c["customer_status"] for c in client.get("/api/pipeline").json()] == ["Por contactar"]
+        assert client.get("/api/companies", params={"customer_status": "Por contactar"}).json()["total"] == 1
+        assert client.get("/api/dashboard").json()["customers_by_status"][0] == {"customer_status": "Por contactar", "count": 1}
+
     def test_1_kind_filter(self, client, session):
         """`kind` keeps only companies or only private customers."""
         make_company(session, "Bar Sol")

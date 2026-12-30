@@ -52,7 +52,7 @@ function CustomersByStatus({ data }: { data: Dashboard }) {
   return (
     <Card className="flex flex-col gap-3">
       <h2 className="font-semibold">Clientes por estado</h2>
-      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
         {data.customers_by_status.map(({ customer_status, count }) => (
           <li key={customer_status}>
             <Link to="/crm/pipeline" className="flex flex-col rounded-lg border border-border p-2 hover:bg-muted/10">

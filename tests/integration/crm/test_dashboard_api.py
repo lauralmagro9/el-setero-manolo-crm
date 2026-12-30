@@ -28,7 +28,7 @@ class TestDashboard:
         body = client.get("/api/dashboard").json()
         assert body["pending_interactions"] == 0
         assert body["recent_interactions"] == []
-        assert len(body["customers_by_status"]) == 7
+        assert len(body["customers_by_status"]) == 8
         assert all(row["count"] == 0 for row in body["customers_by_status"])
 
     def test_1_customers_by_status(self, client, session):

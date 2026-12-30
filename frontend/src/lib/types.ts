@@ -4,7 +4,7 @@ export const COMPANY_TYPES = [
   'restaurante', 'frutería', 'tienda', 'supermercado', 'distribuidor', 'catering', 'comedor',
 ] as const
 export const CUSTOMER_STATUSES = [
-  'Contactado', 'Nada interesado', 'Poco interesado', 'Interesado', 'Muy interesado', 'Cliente', 'Perdido',
+  'Por contactar', 'Contactado', 'Nada interesado', 'Poco interesado', 'Interesado', 'Muy interesado', 'Cliente', 'Perdido',
 ] as const
 export const SUPPLIER_STATUSES = ['Contactado', 'Activo', 'Inactivo'] as const
 export const INTERACTION_TYPES = ['Llamada', 'Reunión en persona', 'WhatsApp', 'Correo', 'Otro'] as const

@@ -29,6 +29,7 @@ class CompanyType(StrEnum):
 class CustomerStatus(StrEnum):
     """Commercial status of a company as a customer."""
 
+    TO_CONTACT = "Por contactar"  # on the radar, nobody has talked to it yet
     CONTACTED = "Contactado"
     NOT_INTERESTED = "Nada interesado"
     SLIGHTLY_INTERESTED = "Poco interesado"

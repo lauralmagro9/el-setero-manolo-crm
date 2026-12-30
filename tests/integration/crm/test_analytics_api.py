@@ -1,7 +1,10 @@
 """Tests for GET /api/dashboard/analytics."""
 
-from datetime import date
+from datetime import date, datetime, timedelta
 
+from sqlalchemy import update
+
+from el_setero_manolo_app import models as m
 from tests.utils.factories import make_company, make_contact, make_order, make_product
 from tests.utils.invoice_api import (
     BILLING, convert, deliver, invoice_notes, issue_company_document, issue_invoice, kg_line, order_line,
@@ -51,6 +54,21 @@ class TestAnalytics:
         body = analytics(client, start=today, end=today)
         assert body["conversion_rate"] == "0.5000"
         assert body["avg_days_to_customer"] is not None
+
+    def test_2b_not_contacted_yet_is_not_a_move(self, client, session):
+        """A company on the radar does not lower the conversion, and its days count from the first contact."""
+        new = {"roles": ["Cliente"], "type": ["restaurante"], "address": "Calle 1, Cádiz", "customer_status": "Por contactar"}
+        won = client.post("/api/companies", json={**new, "name": "A"}).json()
+        client.post("/api/companies", json={**new, "name": "B"})
+        today = date.today().isoformat()
+        assert analytics(client, start=today, end=today)["conversion_rate"] is None
+        # On the radar for ten days before becoming a customer
+        session.execute(update(m.StatusChange).values(changed_at=datetime.now() - timedelta(days=10)))
+        session.commit()
+        for status in ("Contactado", "Cliente"):
+            client.put(f"/api/companies/{won['id']}/customer-status", json={"customer_status": status})
+        body = analytics(client, start=today, end=today)
+        assert (body["conversion_rate"], body["avg_days_to_customer"]) == ("1.0000", "0.0")
 
     def test_3_days_to_pay(self, client, session, issuer):
         """A paid document gives the days from issue to payment."""
